@@ -61,8 +61,10 @@ static void self_test(dcc_decoder_t *d) {
          (unsigned long)d->packets_ok, (unsigned long)seen[0], (unsigned long)seen[1], (unsigned long)seen[2],
          (unsigned long)seen[3], (unsigned long)seen[4], (unsigned long)seen[5]);
   printf("bits              %lu ones, %lu zeros\n", (unsigned long)d->bits_one, (unsigned long)d->bits_zero);
-  printf("'1' half-bits     %u..%u us (NMRA 52-64, want 58)\n", d->one_lo, d->one_hi);
-  printf("'0' half-bits     %u..%u us (NMRA >= 90, want 100)\n", d->zero_lo, d->zero_hi);
+  if (d->one_hi) printf("'1' half-bits     %u..%u us (NMRA 52-64, want 58)\n", d->one_lo, d->one_hi);
+  else printf("'1' half-bits     - (none received)\n");
+  if (d->zero_hi) printf("'0' half-bits     %u..%u us (NMRA >= 90, want 100)\n", d->zero_lo, d->zero_hi);
+  else printf("'0' half-bits     - (none received)\n");
   printf("bad half-bits     %lu   checksum errors %lu   framing errors %lu   mispaired %lu   unexpected %lu\n",
          (unsigned long)d->bad_halves, (unsigned long)d->checksum_errors, (unsigned long)d->framing_errors,
          (unsigned long)d->mispaired, (unsigned long)unexpected);
