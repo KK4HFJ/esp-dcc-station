@@ -10,11 +10,11 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phase 1 of 5. It makes the DCC signal and checks it. It doesn't drive a layout yet.**
+**Status: phase 1 of 5 done. It makes a clean DCC signal and checks it. It doesn't drive a layout yet.**
 
 | Phase | | |
 |---|---|---|
-| 1 | Packets, the RMT waveform, loopback self-test | written; host tests pass; **hardware test pending** |
+| 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | |
 | 4 | Track power, current sense and trip, programming track with ACK | |
@@ -59,6 +59,18 @@ RESULT            PASS
 
 PASS needs every half-bit within ±3 µs, every kind of packet decoded back exactly, and no errors.
 No booster, H-bridge or track is involved: the output is 3.3 V logic.
+
+**Tested 28 Nov 2026** on an ESP32-S3 DevKitC-1 with ESP-IDF 5.4.2: builds with no warnings, and three
+self-tests in a row passed. Each decoded about 392 packets from 3 s of continuous signal, every
+half-bit exactly 58 or 100 µs, no errors of any kind. Since a gap between packets would show up as a
+bad half-bit or a framing error, that also shows the output runs with no gaps.
+
+Notes:
+- After flashing over the S3's native USB port the board may sit in the bootloader: press RESET.
+- The build uses ESP-IDF's default 2 MB flash setting, which is fine for any larger board.
+- A board wired through its UART port instead: `idf.py menuconfig` → Component config → ESP System
+  Settings → Channel for console output → Default UART.
+- The classic ESP32 build is written but not tested on hardware yet.
 
 ## Host tests
 
