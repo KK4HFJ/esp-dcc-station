@@ -18,7 +18,7 @@ built around DCC-EX keep working. Written for *The Connected Layout* book.
 - MQTT built in, same `layout/...` topics as the bridge.
 - Testable with no track and no booster.
 
-**Not in v1:** EXRAIL (automation goes to MQTT/n8n), RailCom, district tracks beyond MAIN + PROG,
+**Not in v1:** EXRAIL (automation goes to MQTT/n8n), RailCom, more than two track outputs,
 WiThrottle, I/O expanders.
 
 ## 1. DCC signal (NMRA S-9.1)
@@ -39,9 +39,39 @@ write/verify byte and bit manipulation.
 Active-loco table (up to 50). MAIN repeats every loco's speed in turn; functions less often and at once
 when they change; a new command goes out immediately; idles fill gaps.
 
-## 4. Power and current (phase 4)
-ADC current sense per track every 1 ms, calibration in NVS. Trip after 10 ms over the limit (MAIN 3 A,
-PROG 250 mA default), retry with back-off, `<p0 MAIN>`. Boots with power off.
+## 4. Track outputs: DCC or DC, with current sensing (phase 4; revised 29 Nov)
+Steve's layout is DC today (cab control with block toggles), DCC later. So, like DCC-EX's
+TrackManager and the EX-CSB1, the station gets **two outputs, A and B, each switchable at run time**:
+
+| Mode | Output | Driven by |
+|---|---|---|
+| `MAIN` | DCC signal (RMT) through the H-bridge | the scheduler |
+| `PROG` | DCC service-mode packets, long preamble | programming commands |
+| `DC <cab>` | 20 kHz PWM (LEDC) through the H-bridge: duty from the cab's speed step, polarity from its direction | the same `<t cab speed dir>` / MQTT `loco/<cab>/set` as a loco |
+| `NONE` | off | |
+
+- Commands follow DCC-EX's TrackManager: `<= A MAIN>`, `<= B DC 2>`, `<= A NONE>`, `<=>` lists them.
+  Saved in NVS. Defaults for Steve's layout: `A = DC 1`, `B = DC 2` (cab 1 and cab 2).
+- So a DC output is driven exactly like a loco: the PanelWorks desk panel, Engine Driver, MQTT and n8n
+  need no changes. E-stop and power off drop the duty to 0 at once.
+- Switching an output between DC and DCC turns it off first.
+- **Going DCC later:** set every block toggle to one output, `<= A MAIN>`. Same board, same wiring.
+- DC details: duty = minimum (start voltage, menuconfig) + speed step scaled to the maximum; PWM
+  frequency 20 kHz (quiet); the station's own momentum is off (the throttle does it).
+
+**H-bridge with current sensing, one channel per output** (not L298N modules: sense pins grounded,
+lossy, no trip):
+- BTS7960 modules (IS current-sense pin, overcurrent shutdown), or
+- DRV8874 / EX-MotorShield8874-class (IPROPI current output, fault pin).
+
+**Current and trip:** ADC per output every 1 ms, calibration in NVS (mA per count for the board used).
+Overload: trip after 10 ms over the limit (MAIN and DC 3 A, PROG 250 mA by default), retry with
+back-off, report `<p0 A>`-style power changes. `<JI>` and MQTT `layout/current/*` give real mA. Boots
+with every output off.
+
+**Testing without track:** a 12 V bulb or a small DC motor on a DC output (direction, duty, momentum
+from the throttle); a power resistor across an output to check the current reading and the trip; the
+loopback self-test for MAIN.
 
 ## 5. Programming track ACK (phase 4)
 Decoder ACK = at least 60 mA for about 6 ms over the baseline on PROG. **Test mode:** ACK read from a GPIO
@@ -81,5 +111,5 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
 1. Packets + host tests, RMT waveform + loopback self-test. **Done, tested on an S3.**
 2. Scheduler, protocol, TCP 2560, USB serial. **Done, tested on an S3** (desk panel, bridge + layout simulator). Wi-Fi from menuconfig (NVS later); the RMT interrupt path is IRAM-safe.
 3. MQTT; decoder node. **Written; host-tested (MQTT matches dccex_mqtt_bridge.py; station → decoder chain on paper).** Hardware test pending.
-4. Power, current, trip, PROG + ACK.
+4. Two outputs, each DCC / PROG / DC (PWM, a cab) / off, switched at run time; H-bridges with current sense; trip; PROG + ACK. (DC cab control for Steve's layout now, DCC later on the same board.)
 5. Turnouts and accessories, NVS roster; book chapter and an Instructable.
