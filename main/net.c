@@ -22,7 +22,10 @@ static station_parser_t parsers[MAX_TCP_CLIENTS + 1];
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
   (void)arg;
   if (base == WIFI_EVENT && (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)) {
-    if (id == WIFI_EVENT_STA_DISCONNECTED) ESP_LOGW(TAG, "Wi-Fi disconnected, retrying");
+    if (id == WIFI_EVENT_STA_DISCONNECTED) {
+      wifi_event_sta_disconnected_t *d = data;     // reason: esp_wifi_types.h (8 = left, 200 = beacon timeout, ...)
+      ESP_LOGW(TAG, "Wi-Fi disconnected (reason %d, RSSI %d dBm), retrying", d->reason, d->rssi);
+    }
     esp_wifi_connect();
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
     ip_event_got_ip_t *e = data;
