@@ -117,6 +117,10 @@ void net_start(void) {
   wifi_config_t wc = {0};
   strncpy((char *)wc.sta.ssid, CONFIG_STATION_WIFI_SSID, sizeof wc.sta.ssid - 1);
   strncpy((char *)wc.sta.password, CONFIG_STATION_WIFI_PASSWORD, sizeof wc.sta.password - 1);
+  // With several access points (or mesh nodes) on one SSID, scan every channel and join the
+  // strongest, not the first one found (the default fast scan).
+  wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+  wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
   ESP_ERROR_CHECK(esp_wifi_start());

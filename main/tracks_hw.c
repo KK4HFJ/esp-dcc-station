@@ -112,9 +112,12 @@ static adc_cali_handle_t make_cali(adc_unit_t unit, adc_channel_t chan) {
 static void report(int i, track_event_t ev, int ma, bool fault) {
   char line[120];
   const track_t *t = &g_station.tracks.t[i];
-  if (ev == TRACK_EV_TRIPPED)
-    snprintf(line, sizeof line, "<* Output %c overload: %d mA%s; off, retry in %lu s *>\n", track_letter(i), ma,
-             fault ? " (driver fault)" : "", (unsigned long)(track_backoff_ms(t->tries) / 1000));
+  if (ev == TRACK_EV_TRIPPED && fault)
+    snprintf(line, sizeof line, "<* Output %c driver fault (%d mA); off, retry in %lu s *>\n", track_letter(i), ma,
+             (unsigned long)(track_backoff_ms(t->tries) / 1000));
+  else if (ev == TRACK_EV_TRIPPED)
+    snprintf(line, sizeof line, "<* Output %c overload: %d mA; off, retry in %lu s *>\n", track_letter(i), ma,
+             (unsigned long)(track_backoff_ms(t->tries) / 1000));
   else
     snprintf(line, sizeof line, "<* Output %c: retrying *>\n", track_letter(i));
   ESP_LOGW(TAG, "%.*s", (int)strlen(line) - 1, line);
@@ -125,9 +128,8 @@ static void report(int i, track_event_t ev, int ma, bool fault) {
 
 static void tracks_task(void *arg) {
   (void)arg;
-  TickType_t wake = xTaskGetTickCount();
   for (;;) {
-    vTaskDelayUntil(&wake, 1);                       // FREERTOS_HZ = 1000: every 1 ms
+    vTaskDelay(1);                                   // FREERTOS_HZ = 1000: about every 1 ms, always yielding
     uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     tracks_t *ts = &g_station.tracks;
     for (int i = 0; i < TRACKS; i++) {
@@ -243,7 +245,9 @@ void tracks_hw_start(void) {
   }
 
   gpio_set_level(TRACK_SLEEP_GPIO, 1);              // wake the drivers (PMODE is latched now: tie it to GND)
-  xTaskCreate(tracks_task, "tracks", 3072, NULL, 10, NULL);
+  // On the second core, away from Wi-Fi (core 0). The trip timing uses real timestamps, so a late
+  // tick only makes it a little slower, never wrong.
+  xTaskCreatePinnedToCore(tracks_task, "tracks", 4096, NULL, 10, NULL, portNUM_PROCESSORS - 1);
   for (int i = 0; i < TRACKS; i++) {
     char line[24];
     track_line(&g_station.tracks, i, line, sizeof line);
@@ -258,9 +262,12 @@ void tracks_hw_diag(int client) {
   for (int i = 0; i < TRACKS; i++) {
     const track_t *t = &g_station.tracks.t[i];
     const char *d = outs[i].drive == DRIVE_DCC ? "DCC" : outs[i].drive == DRIVE_DC ? "PWM" : "off";
-    snprintf(line, sizeof line, "<* Output %c %s%s%.0u: power %s%s, driving %s, duty %d%%, PH %d, %d mA (limit %d), fault %s *>\n",
+    char ph[8];
+    if (outs[i].drive == DRIVE_DCC) snprintf(ph, sizeof ph, "DCC");
+    else snprintf(ph, sizeof ph, "%d", outs[i].ph_level);
+    snprintf(line, sizeof line, "<* Output %c %s%s%.0u: power %s%s, driving %s, duty %d%%, PH %s, %d mA (limit %d), fault %s *>\n",
              track_letter(i), track_mode_name(t->mode), t->cab ? " " : "", t->cab, t->on ? "on" : "off",
-             t->tripped ? " (TRIPPED)" : "", d, outs[i].duty * 100 / PWM_FULL, outs[i].ph_level, t->ma,
+             t->tripped ? " (TRIPPED)" : "", d, outs[i].duty * 100 / PWM_FULL, ph, t->ma,
              track_limit(&g_station.tracks, i), t->fault ? "YES" : "no");
     g_station.io.reply(g_station.io.ctx, client, line);
   }

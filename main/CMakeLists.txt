@@ -9,7 +9,7 @@ idf_component_register(SRCS "main.c" "net.c" "console.c" "mqtt_link.c" "tracks_h
                        REQUIRES dcc_core dcc_rmt dcc_station layout_mqtt
                        PRIV_REQUIRES esp_wifi esp_netif esp_event nvs_flash lwip vfs mqtt
                                      esp_driver_uart esp_driver_usb_serial_jtag
-                                     esp_driver_gpio esp_driver_ledc esp_adc
+                                     esp_driver_gpio esp_driver_ledc esp_adc esp_timer
                        EMBED_TXTFILES ${embed})
 
 if(embed)

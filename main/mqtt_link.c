@@ -109,9 +109,10 @@ static void current_task(void *arg) {
     // Every 30 s, the Wi-Fi link on cs/diag (to tell a weak link from a slow broker).
     if (++n % 15 == 1) {
       wifi_ap_record_t ap;
-      char line[64];
+      char line[96];
       if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
-        snprintf(line, sizeof line, "<* Wi-Fi RSSI %d dBm, channel %u *>", ap.rssi, ap.primary);
+        snprintf(line, sizeof line, "<* Wi-Fi RSSI %d dBm, channel %u, AP %02x:%02x:%02x:%02x:%02x:%02x *>", ap.rssi,
+                 ap.primary, ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
       else
         snprintf(line, sizeof line, "<* Wi-Fi not associated *>");
       lm_station_text(&lm, line);

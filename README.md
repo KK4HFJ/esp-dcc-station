@@ -46,7 +46,7 @@ idf.py build flash monitor
 The Wi-Fi settings live in `sdkconfig`, which isn't committed.
 
 It talks the [DCC-EX native protocol](https://dcc-ex.com/reference/software/command-summary-consolidated.html)
-on the USB console and on **TCP port 2560**, like a DCC-EX station's Wi-Fi. Point the PanelWorks desk
+on the console (UART0) and on **TCP port 2560**, like a DCC-EX station's Wi-Fi. Point the PanelWorks desk
 panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or Engine Driver.
 
 | Command | Reply |
@@ -213,10 +213,18 @@ can't pause the signal.
     Fixed (it's in RAM now, with a comment saying why).
 
 Notes:
-- After flashing over the S3's native USB port the board may sit in the bootloader: press RESET.
-- The build uses ESP-IDF's default 2 MB flash setting, which is fine for any larger board.
-- A board wired through its UART port: `idf.py menuconfig` → Component config → ESP System
-  Settings → Channel for console output → Default UART.
+- **The console is on UART0**, the S3 DevKit's "UART" USB socket: logs, panics and the DCC-EX protocol.
+  Logs are copied to the native USB socket too (output only). With the console only on native USB, a
+  crash message was lost when no host was reading it and the chip reset silently.
+- After flashing over the S3's native USB port the board may sit in the bootloader: press RESET, or
+  flash and monitor through the UART socket.
+- Flash: 4 MB setting, with a 1.5 MB app and a **core dump** partition (`partitions.csv`). After an
+  unexplained reboot, `idf.py coredump-info` prints what crashed and where. A task starving a core for
+  5 s panics (with a backtrace) instead of only warning.
+- Every 60 s the console logs `alive: up … s, heap …, Wi-Fi … dBm ch … AP <BSSID>, A on/off, B on/off`,
+  so a log shows whether the station was running through a network outage. Wi-Fi scans every channel
+  and joins the strongest access point (useful with mesh or several APs on one SSID), and a drop logs its
+  reason code and RSSI.
 - The classic ESP32 build is written but not tested on hardware yet.
 
 ## Host tests

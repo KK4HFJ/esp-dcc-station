@@ -1,5 +1,9 @@
 CONFIG_FREERTOS_HZ=1000
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# Console (logs, panics, and the DCC-EX protocol) on UART0: the S3 DevKit's "UART" USB socket. Logs
+# are copied to the native USB socket too (output only). A panic printed only to native USB is lost
+# when no host is reading it, and the chip then resets with no message (TG0WDT_SYS_RST).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
 # Keep the RMT interrupt running during flash writes (Wi-Fi calibration, NVS): the DCC
 # encoder and everything it calls are placed in RAM (see the components' linker.lf).
 CONFIG_RMT_ISR_IRAM_SAFE=y
@@ -8,6 +12,14 @@ CONFIG_RMT_ISR_IRAM_SAFE=y
 # expires the backlog after 30 s; 20 ms gives every change on MQTT within ~100 ms.
 CONFIG_MQTT_USE_CUSTOM_CONFIG=y
 CONFIG_MQTT_POLL_READ_TIMEOUT_MS=20
-# The app is ~0.9 MB: use a 1.5 MB app partition on 4 MB flash (every S3 and WROOM-32 has 4 MB+).
+# The app is ~0.9 MB: a 1.5 MB app partition on 4 MB flash (every S3 and WROOM-32 has 4 MB+), plus
+# a core dump partition: after a crash, `idf.py coredump-info` gives the backtrace even if nobody
+# was watching the console.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+# A task hogging a core (the idle task starved for 5 s) panics with a backtrace instead of only
+# printing a warning.
+CONFIG_ESP_TASK_WDT_PANIC=y

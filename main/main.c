@@ -17,6 +17,9 @@
 #include "esp_log.h"
 #include "esp_attr.h"
 #include "nvs_flash.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_wifi.h"
 #include "sdkconfig.h"
 #include "board.h"
 #include "app.h"
@@ -108,6 +111,25 @@ static bool io_diag(void *ctx, int client, const char *args) {
   return false;
 }
 
+// A line on the console every 60 s, so a log shows whether the station was alive (and on which
+// access point) through a network outage.
+static void heartbeat_task(void *arg) {
+  (void)arg;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(60000));
+    wifi_ap_record_t ap;
+    char wifi[64] = "Wi-Fi not associated";
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+      snprintf(wifi, sizeof wifi, "Wi-Fi %d dBm ch %u AP %02x:%02x:%02x:%02x:%02x:%02x", ap.rssi, ap.primary,
+               ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+    ESP_LOGI(TAG, "alive: up %lu s, heap %u free (min %u), %s, A %s%s, B %s%s",
+             (unsigned long)(esp_timer_get_time() / 1000000), (unsigned)esp_get_free_heap_size(),
+             (unsigned)esp_get_minimum_free_heap_size(), wifi,
+             g_station.tracks.t[0].on ? "on" : "off", g_station.tracks.t[0].tripped ? " TRIPPED" : "",
+             g_station.tracks.t[1].on ? "on" : "off", g_station.tracks.t[1].tripped ? " TRIPPED" : "");
+  }
+}
+
 void app_feed(station_parser_t *p, int client, const char *data, int len) {
   xSemaphoreTake(g_station_mutex, portMAX_DELAY);
   station_feed(&g_station, p, client, data, len);
@@ -138,6 +160,7 @@ void app_main(void) {
 
   console_start();
   mqtt_link_start();
+  xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 2, NULL);
 
   vTaskDelay(pdMS_TO_TICKS(1000));
   xSemaphoreTake(g_station_mutex, portMAX_DELAY);
