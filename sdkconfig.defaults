@@ -3,3 +3,11 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # Keep the RMT interrupt running during flash writes (Wi-Fi calibration, NVS): the DCC
 # encoder and everything it calls are placed in RAM (see the components' linker.lf).
 CONFIG_RMT_ISR_IRAM_SAFE=y
+# esp-mqtt sends one queued message per pass of its loop, and each pass waits up to this long
+# for incoming data. The default (1000 ms) caps the station at ~1 message/s and the outbox
+# expires the backlog after 30 s; 20 ms gives every change on MQTT within ~100 ms.
+CONFIG_MQTT_USE_CUSTOM_CONFIG=y
+CONFIG_MQTT_POLL_READ_TIMEOUT_MS=20
+# The app is ~0.9 MB: use a 1.5 MB app partition on 4 MB flash (every S3 and WROOM-32 has 4 MB+).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

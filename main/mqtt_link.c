@@ -117,7 +117,9 @@ void mqtt_link_start(void) {
       .broker.address.uri = CONFIG_STATION_MQTT_URI,
 #ifdef HAVE_MQTT_CA
       .broker.verification.certificate = mqtt_ca_pem_start,
-      .broker.verification.skip_cert_common_name_check = CONFIG_STATION_MQTT_SKIP_CN_CHECK,
+#ifdef CONFIG_STATION_MQTT_SKIP_CN_CHECK   // a bool that's off isn't defined at all
+      .broker.verification.skip_cert_common_name_check = true,
+#endif
 #endif
       .credentials.username = CONFIG_STATION_MQTT_USER[0] ? CONFIG_STATION_MQTT_USER : NULL,
       .credentials.authentication.password = CONFIG_STATION_MQTT_PASSWORD[0] ? CONFIG_STATION_MQTT_PASSWORD : NULL,

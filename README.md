@@ -10,7 +10,7 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1 and 2 of 5 done and tested on an ESP32-S3; phase 3 written, hardware test pending.**
+**Status: phases 1 and 2 of 5 done and tested on an ESP32-S3; phase 3 mostly tested (see below).**
 It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
 the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
 drives a decoder node. No track power control yet.
@@ -19,7 +19,7 @@ drives a decoder node. No track power control yet.
 |---|---|---|
 | 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
-| 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | written; host tests pass, MQTT matches dccex_mqtt_bridge.py; **hardware test pending** |
+| 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | **mostly done**: MQTT, Last Will and the decoder node tested 29 Nov 2026; panel-over-MQTT and the whole system wait on the network |
 | 4 | Two outputs, each DCC, PROG or **DC (PWM, a cab)**, switched at run time; one Pololu DRV8874 per output, current sense and trip; programming track with ACK | |
 | 5 | Turnouts and accessories, roster in NVS | |
 
@@ -95,6 +95,26 @@ Don't run the Python bridge against the station at the same time: they'd share t
 The mapping (`components/layout_mqtt`) is plain C; `test/host/compare_with_bridge.py` feeds it and the
 Python bridge the same 45 station messages and MQTT commands and checks they publish and command the
 same. On purpose, after every reconnect it re-sends each loco's `f<n>` topics too.
+
+`sdkconfig.defaults` sets `CONFIG_MQTT_POLL_READ_TIMEOUT_MS=20`. With esp-mqtt's default (1000 ms)
+it sends only about one queued message a second, so changes showed up 23–29 s late and some were
+dropped when the outbox expired them. If you built before this change, delete `sdkconfig` (or set it in
+menuconfig → ESP-MQTT) so the new defaults apply. They also switch to 4 MB flash with a 1.5 MB app
+partition, since the app is already ~0.9 MB.
+
+**Phase 3 on hardware (29 Nov 2026):**
+
+| Step | Result |
+|---|---|
+| Build | station and decoder node build clean (after a Kconfig fix, now in) |
+| MQTT over TLS by IP | works without skipping the host-name check |
+| 2. Topics on connect | PASS: status, info, power, turnouts and names, locos, current |
+| 3. MQTT commands | PASS with the poll-timeout fix: every change on MQTT in ~100 ms, full sync 0.3 s. Panel half not yet run |
+| 4. Power cut → Last Will | PASS: `offline` after 45.3 s (keepalive 30 s × 1.5) |
+| 5. Simulator + signal node against the station | not yet run |
+| 6–7. Decoder node, cab 3 | PASS: stepper rate 254 at speed 40, 800 at 126; reverse, F0 LED, e-stop at once |
+| 8. Wrong address, signal lost | PASS: cab 1225 ignored; wire pulled → stops after 1500 ms |
+| 9. Decoder error counts | 0 checksum errors; ~0.4 % bad half-bits on a hand-held wire, every packet still decoded. To repeat with a firm connection |
 
 ### Decoder node (phase 3)
 
