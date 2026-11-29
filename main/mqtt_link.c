@@ -142,6 +142,7 @@ void mqtt_link_start(void) {
       .session.last_will = {.topic = will, .msg = "offline", .qos = 1, .retain = 1},
       .session.keepalive = 30,
       .network.reconnect_timeout_ms = 5000,
+      .network.timeout_ms = 20000,   // default 10 s: TLS handshakes at -84 dBm were being abandoned
   };
   client = esp_mqtt_client_init(&cfg);
   esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, on_event, NULL);

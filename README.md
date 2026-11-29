@@ -103,7 +103,8 @@ menuconfig → ESP-MQTT) so the new defaults apply. They also switch to 4 MB fla
 partition, since the app is already ~0.9 MB.
 
 Every 30 s the station puts its Wi-Fi signal on `layout/cs/diag` (`Wi-Fi RSSI -61 dBm, channel 6`), to
-tell a weak link from a slow broker.
+tell a weak link from a slow broker. For weak links (the bench boards see −70 to −89 dBm) the station
+turns Wi-Fi power save off and gives MQTT connections 20 s (TLS handshakes at −84 dBm took over 10 s).
 
 **Phase 3 on hardware (29 Nov 2026):**
 
@@ -117,8 +118,8 @@ tell a weak link from a slow broker.
 | 5. Simulator + signal node against the station | PASS with no Python bridge: signal aspects within ~250 ms; speed trap 3.650 s = 32.5 mph, same as phase 2 |
 | 6–7. Decoder node, cab 3 | PASS: stepper rate 254 at speed 40, 800 at 126; reverse, F0 LED, e-stop at once |
 | 8. Wrong address, signal lost | PASS: cab 1225 ignored; wire pulled → stops after 1500 ms |
-| 9. Decoder error counts | 0 checksum errors, but ~0.4 % bad half-bits with a firm wire too: GPIO-interrupt latency on the classic, worse with the motor running. The decoder now times edges with the MCPWM capture hardware instead (to re-test) |
-| Signal on station loss | PASS: Last Will → signal UNKNOWN (flashing red) in 0.1 s; back to the right aspect on reconnect. The station now publishes `online` after its state sync, so a signal never acts on stale retained state |
+| 9. Decoder error counts | GPIO-interrupt timing gave ~0.4 % bad half-bits (latency, worse with the motor running). With edges timed by the MCPWM capture hardware: **0 bad half-bits** over ~8,200 packets with the motor turning, 0 checksum errors |
+| Signal on station loss | PASS: Last Will → signal UNKNOWN (flashing red) in 0.1 s; back to the right aspect on reconnect. The station now publishes `online` after its state sync: re-checked, the signal goes UNKNOWN → RED with no clear aspect in between |
 
 ### Decoder node (phase 3)
 

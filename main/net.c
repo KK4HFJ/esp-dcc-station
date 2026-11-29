@@ -117,5 +117,8 @@ void net_start(void) {
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
   ESP_ERROR_CHECK(esp_wifi_start());
+  // The default power save (MIN_MODEM) misses beacons and frames on a weak link; the station is
+  // mains-powered, so the ~100 mA it saves doesn't matter.
+  ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   xTaskCreate(server_task, "dccex_tcp", 6144, NULL, 5, NULL);
 }
