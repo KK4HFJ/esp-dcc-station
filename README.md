@@ -10,13 +10,14 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phase 2 of 5 written.** It makes a clean DCC signal (phase 1, tested) and answers the DCC-EX
-protocol on USB and Wi-Fi (phase 2, host-tested; hardware test pending). No track power control yet.
+**Status: phases 1 and 2 of 5 done, tested on an ESP32-S3.** It makes a clean DCC signal and answers the
+DCC-EX protocol on USB and Wi-Fi: the PanelWorks desk panel, the MQTT bridge and the layout simulator
+run against it. No track power control yet.
 
 | Phase | | |
 |---|---|---|
 | 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
-| 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | written; host tests pass, same answers as dccex_sim.py; **hardware test pending** |
+| 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | |
 | 4 | Track power, current sense and trip, programming track with ACK | |
 | 5 | Turnouts and accessories, roster in NVS | |
@@ -58,7 +59,8 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 | `<D LOOPBACK>` | self-test (below) |
 | `<D STATS>` | packets sent: commands, refresh, idle |
 
-Every change is broadcast to every client, so two panels follow each other.
+Every change is broadcast to every client, so two panels follow each other. As on a DCC-EX station,
+`<s>` also re-broadcasts the power state to everyone.
 
 Why `DCC-EX V-5.6.6` in the `<i>` line: clients recognise a DCC-EX station by that prefix and choose
 protocol features by the version. This station speaks that protocol; the rest of the line says what it
@@ -97,7 +99,18 @@ can't pause the signal.
   in a row passed, each about 392 packets from 3 s of continuous signal, every half-bit exactly 58 or
   100 µs, no errors. A gap between packets would have shown as a bad half-bit or framing error, so the
   output runs with no gaps.
-- **Phase 2:** host tests and the comparison with `dccex_sim.py` (below). Hardware test pending.
+- **Phase 2, 29 Nov 2026**, same board, ESP-IDF 5.4.2, all seven tests pass:
+  - builds with no warnings;
+  - USB console: `<s>`, `<t>`, `<F>`, `<T>`, `<D STATS>` answer as expected;
+  - self-test with cabs 3 and 1225 moving: about 370 packets, every half-bit exactly 58/100 µs, no errors;
+  - self-test right after Wi-Fi connects, over three boots: all PASS, so the RAM-only signal path holds
+    while Wi-Fi writes to flash;
+  - the PanelWorks desk panel over Wi-Fi: power, throttle, F0, turnouts; a second client follows every
+    change, and changes from it show on the panel;
+  - the whole system: dccex_mqtt_bridge → MQTT broker (TLS) + the layout simulator, cab 1225 at step 63:
+    the speed trap read 3.650 s on four laps in a row, 32.5 scale mph, exactly what the cab was set to.
+  - The first build boot-looped: a `const` payload sat in flash, which `CONFIG_RMT_ISR_IRAM_SAFE` refuses.
+    Fixed (it's in RAM now, with a comment saying why).
 
 Notes:
 - After flashing over the S3's native USB port the board may sit in the bootloader: press RESET.

@@ -17,7 +17,9 @@ static const char *TAG = "dcc_rmt";
 
 static rmt_channel_handle_t tx_chan;
 static rmt_encoder_handle_t tx_enc;
-static const uint8_t dummy = 0;            // the transmission's "data"; the encoder ignores it
+// The transmission's "data" (the encoder ignores it). Must be in RAM, not const: with
+// CONFIG_RMT_ISR_IRAM_SAFE, rmt_transmit() refuses a payload in flash.
+static uint8_t dummy = 0;
 
 // Called by the RMT driver (in its interrupt) whenever there's room for more symbols.
 // It never says "done", so the transmission never ends.
