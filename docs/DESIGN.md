@@ -59,13 +59,19 @@ TrackManager and the EX-CSB1, the station gets **two outputs, A and B, each swit
 - DC details: duty = minimum (start voltage, menuconfig) + speed step scaled to the maximum; PWM
   frequency 20 kHz (quiet); the station's own momentum is off (the throttle does it).
 
-**H-bridge with current sensing, one channel per output** (not L298N modules: sense pins grounded,
-lossy, no trip):
-- BTS7960 modules (IS current-sense pin, overcurrent shutdown), or
-- DRV8874 / EX-MotorShield8874-class (IPROPI current output, fault pin).
+**H-bridge: one Pololu DRV8874 carrier (#4035) per output** (chosen 29 Nov; the same chip as the
+EX-MotorShield8874). Not L298N modules: sense pins grounded, lossy, no trip.
+- 4.5–37 V, 2.1 A continuous with no heat sink, 3.3 V logic OK. VIN is reverse-protected; use VIN.
+- **PH/EN mode** (PMODE tied to GND; latched when the chip wakes). MAIN/PROG: EN high, PH = the RMT
+  DCC signal. DC: PH = direction, EN = 20 kHz LEDC PWM. So each output needs the same two GPIOs in
+  every mode, plus SLP (shared, driven high once set up; the board holds it low = asleep), FLT
+  (open drain, internal pull-up, read as an extra trip) and CS (to an ADC1 pin).
+- CS gives about 1.1 V/A, so the ESP32 ADC (12 dB attenuation, ~3.1 V) reads up to about 2.8 A.
+- The chip's own limit (VREF pulled to SLP: about 2.9 A with 3.3 V on SLP) stays as the backstop;
+  the firmware trip comes first.
 
 **Current and trip:** ADC per output every 1 ms, calibration in NVS (mA per count for the board used).
-Overload: trip after 10 ms over the limit (MAIN and DC 3 A, PROG 250 mA by default), retry with
+Overload: trip after 10 ms over the limit (MAIN and DC 2 A, PROG 250 mA by default), retry with
 back-off, report `<p0 A>`-style power changes. `<JI>` and MQTT `layout/current/*` give real mA. Boots
 with every output off.
 

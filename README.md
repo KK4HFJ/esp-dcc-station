@@ -20,7 +20,7 @@ drives a decoder node. No track power control yet.
 | 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | written; host tests pass, MQTT matches dccex_mqtt_bridge.py; **hardware test pending** |
-| 4 | Two outputs, each DCC, PROG or **DC (PWM, a cab)**, switched at run time; H-bridges with current sense and trip; programming track with ACK | |
+| 4 | Two outputs, each DCC, PROG or **DC (PWM, a cab)**, switched at run time; one Pololu DRV8874 per output, current sense and trip; programming track with ACK | |
 | 5 | Turnouts and accessories, roster in NVS | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
