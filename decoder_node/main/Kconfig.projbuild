@@ -1,0 +1,41 @@
+menu "dcc-decoder-node"
+
+config DECODER_ADDRESS
+    int "Loco address this decoder answers to (1-127 short, 128-10239 long)"
+    range 1 10239
+    default 3
+
+config DECODER_DCC_IN_GPIO
+    int "GPIO the DCC signal comes in on (from the station's DCC out, plus GND)"
+    default 19
+
+config DECODER_STEPPER_IN1
+    int "ULN2003 IN1 GPIO"
+    default 13
+config DECODER_STEPPER_IN2
+    int "ULN2003 IN2 GPIO"
+    default 14
+config DECODER_STEPPER_IN3
+    int "ULN2003 IN3 GPIO"
+    default 27
+config DECODER_STEPPER_IN4
+    int "ULN2003 IN4 GPIO"
+    default 33
+
+config DECODER_MAX_RATE
+    int "Half-steps per second at speed step 126 (28BYJ-48: about 900 max)"
+    default 800
+
+config DECODER_F0_GPIO
+    int "F0 (headlight) LED GPIO, -1 = none (GPIO 2 is the blue LED on most DevKits)"
+    default 2
+
+config DECODER_F1_GPIO
+    int "F1 LED GPIO, -1 = none"
+    default 23
+
+config DECODER_SIGNAL_LOST_MS
+    int "Stop the motor if no DCC packet arrives for this long (ms)"
+    default 1500
+
+endmenu

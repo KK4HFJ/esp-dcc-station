@@ -10,7 +10,7 @@
 // "DCC-EX V-x.y.z" at the start of the <i...> reply and pick protocol features by the
 // version. This speaks the 5.x protocol, so it says so; the rest of the line says what it is.
 #define PROTOCOL_VERSION "5.6.6"
-#define STATION_VERSION  "0.2.0"
+#define STATION_VERSION  "0.3.0"
 
 static const station_roster_t default_roster[] = {
     {3, "SP 4449 GS-4", "Headlight/Bell/*Whistle/*Short whistle/Steam/Cab light"},

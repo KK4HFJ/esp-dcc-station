@@ -7,6 +7,7 @@
 
 #define CLIENT_CONSOLE 0           // the USB (or UART) console
 #define MAX_TCP_CLIENTS 8          // clients 1..8
+#define CLIENT_MQTT (MAX_TCP_CLIENTS + 1)
 
 extern station_t g_station;
 extern SemaphoreHandle_t g_station_mutex;    // held while a command runs, and while it answers
@@ -18,6 +19,10 @@ void app_feed(station_parser_t *p, int client, const char *data, int len);
 void net_start(void);                        // Wi-Fi + TCP server, if an SSID is configured
 void net_send(int client, const char *text); // client 1..MAX_TCP_CLIENTS
 void net_send_all(const char *text);
+
+// mqtt_link.c
+void mqtt_link_start(void);                     // after Wi-Fi; does nothing without a broker set
+void mqtt_link_station_text(const char *text);  // the station said something (mutex held)
 
 // console.c
 void console_start(void);

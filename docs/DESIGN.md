@@ -80,6 +80,6 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
 ## Phases
 1. Packets + host tests, RMT waveform + loopback self-test. **Done, tested on an S3.**
 2. Scheduler, protocol, TCP 2560, USB serial. **Done, tested on an S3** (desk panel, bridge + layout simulator). Wi-Fi from menuconfig (NVS later); the RMT interrupt path is IRAM-safe.
-3. MQTT; decoder node.
+3. MQTT; decoder node. **Written; host-tested (MQTT matches dccex_mqtt_bridge.py; station → decoder chain on paper).** Hardware test pending.
 4. Power, current, trip, PROG + ACK.
 5. Turnouts and accessories, NVS roster; book chapter and an Instructable.

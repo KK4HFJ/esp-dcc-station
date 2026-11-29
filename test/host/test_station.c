@@ -7,6 +7,7 @@
 #include "station.h"
 #include "dcc_stream.h"
 #include "dcc_decode.h"
+#include "loco_decoder.h"
 
 static int fails;
 #define CHECK(c, msg) do { if (c) printf("ok:   %s\n", msg); else { printf("FAIL: %s\n", msg); fails++; } } while (0)
@@ -103,6 +104,49 @@ int main(void) {
     dcc_decode_half(&d, bit ? 58 : 100);
   }
   CHECK(sink.n > 50 && d.checksum_errors == 0 && d.framing_errors == 0, "station -> scheduler -> stream -> decoder: every packet valid");
+
+  // ---- phase 3 bench setup, on paper: station -> one wire -> decoder node ----
+  // The decoder node times edges in an interrupt, so give every half-bit up to +/-4 us of jitter.
+  {
+    static scheduler_t s3;
+    static station_t st3;
+    scheduler_init(&s3);
+    station_io_t io3 = {cap, capb, pw, NULL, NULL};
+    station_init(&st3, &s3, &io3, "TEST");
+    station_command(&st3, 1, "t 3 40 1");
+    station_command(&st3, 1, "F 3 0 1");
+    station_command(&st3, 1, "t 1225 90 0");           // someone else's loco: must be ignored
+    dcc_stream_t ws;
+    dcc_stream_init(&ws, scheduler_next, &s3);
+    static loco_decoder_t node;
+    loco_decoder_init(&node, 3);
+    dcc_decoder_t nd;
+    dcc_decode_init(&nd, NULL, NULL);
+    unsigned r = 7;
+    int changes = 0;
+    for (int i = 0; i < 3000; i++) {
+      int b = dcc_stream_next_bit(&ws);
+      for (int k = 0; k < 2; k++) {
+        r = r * 1103515245u + 12345u;
+        int j = (int)((r >> 16) % 9) - 4;
+        uint32_t before = nd.packets_ok;
+        dcc_decode_half(&nd, (uint32_t)((b ? DCC_ONE_HALF_US : DCC_ZERO_HALF_US) + j));
+        if (nd.packets_ok != before) changes += loco_decoder_packet(&node, &nd.pkt) ? 1 : 0;
+      }
+    }
+    CHECK(node.speed == 40 && node.forward && (node.fmap & 1), "decoder node at address 3: speed 40 forward, F0 on");
+    CHECK(node.for_us > 20 && nd.checksum_errors == 0, "it hears cab 3 over and over, with no checksum errors (+/-4 us jitter)");
+    station_command(&st3, 1, "!");
+    for (int i = 0; i < 400; i++) {
+      int b = dcc_stream_next_bit(&ws);
+      for (int k = 0; k < 2; k++) {
+        uint32_t before = nd.packets_ok;
+        dcc_decode_half(&nd, b ? DCC_ONE_HALF_US : DCC_ZERO_HALF_US);
+        if (nd.packets_ok != before) loco_decoder_packet(&node, &nd.pkt);
+      }
+    }
+    CHECK(node.estop && node.speed == 0, "<!> on the station e-stops the decoder node");
+  }
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails ? 1 : 0;

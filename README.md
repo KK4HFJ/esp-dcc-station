@@ -10,15 +10,16 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1 and 2 of 5 done, tested on an ESP32-S3.** It makes a clean DCC signal and answers the
-DCC-EX protocol on USB and Wi-Fi: the PanelWorks desk panel, the MQTT bridge and the layout simulator
-run against it. No track power control yet.
+**Status: phases 1 and 2 of 5 done and tested on an ESP32-S3; phase 3 written, hardware test pending.**
+It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
+the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
+drives a decoder node. No track power control yet.
 
 | Phase | | |
 |---|---|---|
 | 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
-| 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | |
+| 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | written; host tests pass, MQTT matches dccex_mqtt_bridge.py; **hardware test pending** |
 | 4 | Track power, current sense and trip, programming track with ACK | |
 | 5 | Turnouts and accessories, roster in NVS | |
 
@@ -49,7 +50,7 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 
 | Command | Reply |
 |---|---|
-| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.2.0>`, the power state, `<H id state>` per turnout |
+| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.3.0>`, the power state, `<H id state>` per turnout |
 | `<1>` `<0>` `<1 MAIN>` `<0 PROG>` `<1 JOIN>` | broadcast `<p1 A>` ... `<p1 MAIN>` |
 | `<t cab speed dir>` / `<t cab>` | broadcast / reply `<l cab 0 speedByte functions>` |
 | `<F cab fn 0\|1>` (F0–F28) | broadcast `<l ...>` |
@@ -69,6 +70,37 @@ really is.
 The turnouts and roster start as the [demo layout](https://github.com/KK4HFJ/dccex-panelworks/tree/main/mqtt/layout_sim)'s
 (turnouts 1–5, cabs 3 and 1225). Turnouts are sent as DCC accessory packets (coil on three times, then
 off). Track power is only reported for now: the H-bridge comes in phase 4.
+
+### MQTT (phase 3)
+
+Set a broker in `idf.py menuconfig` → esp-dcc-station (`mqtt://host:1883`, or `mqtts://host:8883` with the
+broker's CA certificate in `main/mqtt_ca.pem`, which isn't committed), plus a login and the topic prefix
+(`layout`). The station then publishes the same topics as
+[dccex_mqtt_bridge.py](https://github.com/KK4HFJ/dccex-panelworks/tree/main/mqtt) and takes the same
+`/set` commands, so ESP32 nodes, panels and n8n follow it with no PC in between:
+
+| Topic | Payload |
+|---|---|
+| `layout/bridge/status` (retained, Last Will) | `online` / `offline` (the bridge's topic, so existing nodes work; change it in menuconfig) |
+| `layout/cs/info` | `DCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.3.0` |
+| `layout/power/main`, `prog`, `join` | `ON` / `OFF` |
+| `layout/turnout/<id>`, `.../name` | `C` / `T`, the description |
+| `layout/loco/<cab>` | `{"speed": 40, "dir": "F", "estop": false, "functions": 1}` |
+| `layout/loco/<cab>/f<n>` | `0` / `1` |
+| `layout/current/main`, `prog` | mA every 2 s (0 until phase 4), not retained |
+| `layout/cs/diag` | `<* ... *>` lines, not retained |
+| commands | `layout/power/set` ON/OFF/JOIN, `layout/turnout/<id>/set` T/C, `layout/loco/<cab>/set` `{"speed":40,"dir":"F"}`/STOP/ESTOP, `layout/loco/<cab>/f<n>/set` 1/0, `layout/estop/set` |
+
+Don't run the Python bridge against the station at the same time: they'd share the status topic.
+The mapping (`components/layout_mqtt`) is plain C; `test/host/compare_with_bridge.py` feeds it and the
+Python bridge the same 45 station messages and MQTT commands and checks they publish and command the
+same. On purpose, after every reconnect it re-sends each loco's `f<n>` topics too.
+
+### Decoder node (phase 3)
+
+[`decoder_node/`](decoder_node) is a second firmware, for a classic ESP32: it listens to the station's
+signal on one wire and acts as the loco decoder for address 3, with a ULN2003 + 28BYJ-48 stepper as the
+motor and LEDs for F0 and F1. See [decoder_node/README.md](decoder_node/README.md).
 
 ### Self-test
 
@@ -128,8 +160,11 @@ cd test/host
 I="-I../../components/dcc_core/include -I../../components/dcc_station/include"
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_dcc_core.c -o test_dcc_core && ./test_dcc_core
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_station.c -o test_station && ./test_station
+cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_loco_decoder.c -o test_loco_decoder && ./test_loco_decoder
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c station_cli.c -o station_cli
 python3 compare_with_sim.py path/to/dccex-panelworks/dccex_sim.py ./station_cli
+cc -std=c11 -Wall -Wextra -I../../components/layout_mqtt/include ../../components/layout_mqtt/layout_mqtt.c lm_cli.c -o lm_cli
+python3 compare_with_bridge.py path/to/dccex-panelworks/mqtt/dccex_mqtt_bridge.py ./lm_cli
 ```
 
 - `test_dcc_core`: every kind of packet byte for byte, the exact bit sequence, a stream → decoder round
@@ -137,8 +172,12 @@ python3 compare_with_sim.py path/to/dccex-panelworks/dccex_sim.py ./station_cli
   preamble.
 - `test_station`: idles when there's nothing to do; new commands first, twice; refresh alternating speed
   and functions; two locos sharing it; used function groups kept in the refresh; e-stop first; forget;
-  turnout packets (coil on ×3, off ×1); power callback; defining a turnout; and the whole chain from a
-  command to decoded packets.
+  turnout packets (coil on ×3, off ×1); power callback; defining a turnout; the whole chain from a
+  command to decoded packets; and the phase 3 bench on paper: station → signal with ±4 µs jitter →
+  decoder node at address 3 (speed 40, F0 on, another cab ignored, `<!>` stops it).
+- `test_loco_decoder`: the decoder node's logic: its address only (short and long), 128- and 28-step speeds,
+  e-stop (its own and broadcast), reset, every function group.
+- `compare_with_bridge.py`: the MQTT mapping against dccex_mqtt_bridge.py (see MQTT above).
 - `compare_with_sim.py`: sends 46 commands (good and bad) to
   [dccex_sim.py](https://github.com/KK4HFJ/dccex-panelworks) and to this station, and checks every reply
   matches. The simulator's replies were checked against CommandStation-EX's source.

@@ -1,8 +1,10 @@
-// esp-dcc-station, phase 2: a DCC command station that speaks the DCC-EX protocol.
+// esp-dcc-station: a DCC command station that speaks the DCC-EX protocol and MQTT.
 //
 // The DCC signal comes out on DCC_MAIN_GPIO (3.3 V logic, for an H-bridge later). Commands
 // arrive on the USB console and, with Wi-Fi set in menuconfig, on TCP port 2560, exactly as
 // a DCC-EX station's would: the PanelWorks desk panel, JMRI or Engine Driver can drive it.
+// With a broker set, it also publishes the layout/... topics of dccex_mqtt_bridge.py and
+// takes their /set commands, so ESP32 nodes follow it directly.
 //
 // <D LOOPBACK> reads the signal back on LOOPBACK_IN_GPIO (jumper the two pins) and checks
 // every bit; it also runs once at boot. <D STATS> shows what the scheduler has been sending.
@@ -44,6 +46,7 @@ static void IRAM_ATTR sched_unlock(void) { portEXIT_CRITICAL_SAFE(&sched_mux); }
 static void io_reply(void *ctx, int client, const char *text) {
   (void)ctx;
   if (client == CLIENT_CONSOLE) console_send(text);
+  else if (client == CLIENT_MQTT) mqtt_link_station_text(text);
   else net_send(client, text);
 }
 
@@ -51,6 +54,7 @@ static void io_broadcast(void *ctx, const char *text) {
   (void)ctx;
   console_send(text);
   net_send_all(text);
+  mqtt_link_station_text(text);
 }
 
 static void io_power(void *ctx, bool main_on, bool prog_on) {
@@ -125,6 +129,7 @@ void app_main(void) {
   ESP_LOGI(TAG, "esp-dcc-station: DCC on GPIO %d; DCC-EX protocol on this console", DCC_MAIN_GPIO);
 
   console_start();
+  mqtt_link_start();
 
   vTaskDelay(pdMS_TO_TICKS(1000));
   xSemaphoreTake(g_station_mutex, portMAX_DELAY);

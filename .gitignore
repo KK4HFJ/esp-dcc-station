@@ -6,3 +6,9 @@ dependencies.lock
 test/host/test_dcc_core
 test/host/test_station
 test/host/station_cli
+main/mqtt_ca.pem
+test/host/lm_cli
+test/host/test_loco_decoder
+decoder_node/build/
+decoder_node/sdkconfig
+decoder_node/sdkconfig.old

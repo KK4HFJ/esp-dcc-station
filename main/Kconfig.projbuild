@@ -18,4 +18,36 @@ config STATION_TCP_PORT
     int "TCP port for the DCC-EX protocol"
     default 2560
 
+config STATION_MQTT_URI
+    string "MQTT broker URI (mqtt://host:1883 or mqtts://host:8883; empty = no MQTT)"
+    default ""
+    help
+        For mqtts, put the broker's CA certificate in main/mqtt_ca.pem (it isn't committed).
+
+config STATION_MQTT_USER
+    string "MQTT user"
+    default ""
+
+config STATION_MQTT_PASSWORD
+    string "MQTT password"
+    default ""
+
+config STATION_MQTT_PREFIX
+    string "Topic prefix"
+    default "layout"
+
+config STATION_MQTT_STATUS_TOPIC
+    string "Status topic (under the prefix), online/offline with Last Will"
+    default "bridge/status"
+    help
+        The station stands in for dccex_mqtt_bridge.py, so by default it uses the bridge's
+        status topic and nodes that watch it work unchanged. Don't run both at once.
+
+config STATION_MQTT_SKIP_CN_CHECK
+    bool "mqtts: don't check the broker certificate's host name"
+    default n
+    help
+        Only if the broker's certificate doesn't name the address you connect to (an IP
+        address, say). The certificate is still checked against the CA.
+
 endmenu
