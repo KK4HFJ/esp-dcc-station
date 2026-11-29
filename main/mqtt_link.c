@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "mqtt_client.h"
+#include "esp_wifi.h"
 #include "sdkconfig.h"
 #include "app.h"
 #include "layout_mqtt.h"
@@ -65,13 +66,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     case MQTT_EVENT_CONNECTED:
       ESP_LOGI(TAG, "connected to %s", CONFIG_STATION_MQTT_URI);
       connected = true;
-      status_topic(st, sizeof st);
-      esp_mqtt_client_publish(client, st, "online", 0, 1, 1);
       for (int i = 0; lm_subscriptions[i]; i++) {
         snprintf(topic, sizeof topic, "%s/%s", CONFIG_STATION_MQTT_PREFIX, lm_subscriptions[i]);
         esp_mqtt_client_subscribe(client, topic, 0);
       }
       sync_all();
+      // "online" goes last, queued behind the sync, so a node that sees it already has fresh
+      // power, turnout and loco state (not the retained state from before a restart).
+      status_topic(st, sizeof st);
+      esp_mqtt_client_enqueue(client, st, "online", 0, 1, 1, true);
       break;
     case MQTT_EVENT_DISCONNECTED:
       if (connected) ESP_LOGW(TAG, "disconnected; retrying");
@@ -93,14 +96,26 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
   }
 }
 
-// Track current, every 2 s, like the bridge's <JI> poll (real values come with phase 4).
+// Track current, every 2 s, like the bridge's <JI> poll (real values come with phase 4),
+// and the Wi-Fi signal every 30 s.
 static void current_task(void *arg) {
   (void)arg;
+  unsigned n = 0;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(2000));
     if (!connected) continue;
     xSemaphoreTake(g_station_mutex, portMAX_DELAY);
     station_command(&g_station, CLIENT_MQTT, "JI");
+    // Every 30 s, the Wi-Fi link on cs/diag (to tell a weak link from a slow broker).
+    if (++n % 15 == 1) {
+      wifi_ap_record_t ap;
+      char line[64];
+      if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+        snprintf(line, sizeof line, "<* Wi-Fi RSSI %d dBm, channel %u *>", ap.rssi, ap.primary);
+      else
+        snprintf(line, sizeof line, "<* Wi-Fi not associated *>");
+      lm_station_text(&lm, line);
+    }
     xSemaphoreGive(g_station_mutex);
   }
 }

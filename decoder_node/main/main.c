@@ -1,8 +1,8 @@
 // dcc-decoder-node: a logic-level DCC loco decoder on a classic ESP32 (relay1).
 //
 // The station's DCC output (3.3 V logic) goes straight to DCC_IN, with the grounds joined: no
-// booster, no track. Every edge is timestamped in an interrupt; the time between edges is a
-// half-bit, which dcc_decode turns into packets and loco_decoder into speed, direction and
+// booster, no track. Every edge is timestamped by the MCPWM capture hardware (so interrupt
+// latency doesn't change the measurement); the time between edges is a half-bit, which dcc_decode turns into packets and loco_decoder into speed, direction and
 // functions for our address. A ULN2003 + 28BYJ-48 stepper stands in for the motor (speed step
 // -> step rate, with momentum) and LEDs show F0 and F1.
 //
@@ -16,6 +16,9 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "driver/gpio.h"
+#if CONFIG_DECODER_HW_CAPTURE
+#include "driver/mcpwm_cap.h"
+#endif
 #include "esp_timer.h"
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -28,7 +31,6 @@ static const char *TAG = "decoder";
 // ---- signal in: edge timestamps -> half-bits -> packets ---------------------------------
 static dcc_decoder_t dec;
 static QueueHandle_t packets;
-static volatile int64_t last_edge;
 
 static void IRAM_ATTR on_packet(void *ctx, const dcc_packet_t *p) {
   (void)ctx;
@@ -37,6 +39,47 @@ static void IRAM_ATTR on_packet(void *ctx, const dcc_packet_t *p) {
   if (woke) portYIELD_FROM_ISR();
 }
 
+#if CONFIG_DECODER_HW_CAPTURE
+// The capture unit latches its free-running counter on every edge, in hardware; this callback
+// only reads the latched value, so however late it runs (critical sections in other tasks hold
+// off even level-3 interrupts for several us) the half-bit length is exact.
+static uint32_t last_cap, ticks_per_us;
+static bool IRAM_ATTR on_cap(mcpwm_cap_channel_handle_t ch, const mcpwm_capture_event_data_t *e, void *arg) {
+  (void)ch; (void)arg;
+  uint32_t d = e->cap_value - last_cap;           // unsigned: right across the counter's wrap
+  last_cap = e->cap_value;
+  dcc_decode_half(&dec, (d + ticks_per_us / 2) / ticks_per_us);
+  return false;
+}
+
+static void signal_in_start(void) {
+  mcpwm_cap_timer_handle_t timer;
+  mcpwm_capture_timer_config_t tcfg = {.group_id = 0, .clk_src = MCPWM_CAPTURE_CLK_SRC_DEFAULT};
+  ESP_ERROR_CHECK(mcpwm_new_capture_timer(&tcfg, &timer));
+  mcpwm_cap_channel_handle_t ch;
+  mcpwm_capture_channel_config_t ccfg = {
+      .gpio_num = CONFIG_DECODER_DCC_IN_GPIO,
+      .prescale = 1,
+      .flags.pos_edge = true,
+      .flags.neg_edge = true,
+  };
+  ESP_ERROR_CHECK(mcpwm_new_capture_channel(timer, &ccfg, &ch));
+  gpio_pulldown_en(CONFIG_DECODER_DCC_IN_GPIO);  // a pulled wire reads as no signal, not noise
+  mcpwm_capture_event_callbacks_t cbs = {.on_cap = on_cap};
+  ESP_ERROR_CHECK(mcpwm_capture_channel_register_event_callbacks(ch, &cbs, NULL));
+  uint32_t hz;
+  ESP_ERROR_CHECK(mcpwm_capture_timer_get_resolution(timer, &hz));
+  ticks_per_us = hz / 1000000;
+  ESP_ERROR_CHECK(mcpwm_capture_channel_enable(ch));
+  ESP_ERROR_CHECK(mcpwm_capture_timer_enable(timer));
+  ESP_ERROR_CHECK(mcpwm_capture_timer_start(timer));
+  ESP_LOGI(TAG, "edges timed by MCPWM capture at %lu MHz", (unsigned long)ticks_per_us);
+}
+#else
+static volatile int64_t last_edge;
+
+// Fallback: timestamp each edge in a GPIO interrupt. Interrupt latency shows up as jitter
+// (on the classic, ~0.4 % of half-bits land outside 52-64 us; the checksum still catches them).
 static void IRAM_ATTR on_edge(void *arg) {
   (void)arg;
   int64_t now = esp_timer_get_time();
@@ -44,6 +87,12 @@ static void IRAM_ATTR on_edge(void *arg) {
   last_edge = now;
   dcc_decode_half(&dec, us);
 }
+
+static void signal_in_start(void) {
+  signal_in_start();
+  ESP_LOGI(TAG, "edges timed in a GPIO interrupt");
+}
+#endif
 
 // ---- the "motor": a 28BYJ-48 through a ULN2003, half-stepping -----------------------------
 static const int coil[4] = {CONFIG_DECODER_STEPPER_IN1, CONFIG_DECODER_STEPPER_IN2,
@@ -106,12 +155,7 @@ void app_main(void) {
   // signal in
   packets = xQueueCreate(32, sizeof(dcc_packet_t));
   dcc_decode_init(&dec, on_packet, NULL);
-  gpio_config_t in = {.pin_bit_mask = 1ULL << CONFIG_DECODER_DCC_IN_GPIO, .mode = GPIO_MODE_INPUT,
-                      .pull_down_en = GPIO_PULLDOWN_ENABLE, .intr_type = GPIO_INTR_ANYEDGE};
-  ESP_ERROR_CHECK(gpio_config(&in));
-  ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3));
-  last_edge = esp_timer_get_time();
-  ESP_ERROR_CHECK(gpio_isr_handler_add(CONFIG_DECODER_DCC_IN_GPIO, on_edge, NULL));
+  signal_in_start();
 
   static loco_decoder_t loco;
   loco_decoder_init(&loco, CONFIG_DECODER_ADDRESS);
@@ -139,10 +183,12 @@ void app_main(void) {
       target_rate = 0;
     }
     if (now - last_report > 10000000) {
+      static uint32_t prev_bad;
       last_report = now;
-      printf("packets %lu (for us %lu), bad half-bits %lu, checksum errors %lu, rate %.0f half-steps/s\n",
+      printf("packets %lu (for us %lu), bad half-bits %lu (+%lu in 10 s), checksum errors %lu, rate %.0f half-steps/s\n",
              (unsigned long)loco.packets, (unsigned long)loco.for_us, (unsigned long)dec.bad_halves,
-             (unsigned long)dec.checksum_errors, rate);
+             (unsigned long)(dec.bad_halves - prev_bad), (unsigned long)dec.checksum_errors, rate);
+      prev_bad = dec.bad_halves;
     }
   }
 }

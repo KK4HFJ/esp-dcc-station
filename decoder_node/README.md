@@ -24,7 +24,9 @@ idf.py set-target esp32
 idf.py build flash monitor
 ```
 
-How it decodes: every edge on GPIO 19 is timestamped in an interrupt; the time between edges is a
+How it decodes: every edge on GPIO 19 is timestamped by the MCPWM capture unit, in hardware, so
+interrupt latency adds no jitter (menuconfig can switch back to a GPIO interrupt; on the classic that
+put ~0.4 % of half-bits outside the 52–64 µs window under load). The time between edges is a
 half-bit (58 µs for a 1, 100 µs for a 0), which `dcc_decode` (shared with the station's self-test)
 turns into packets, and `loco_decoder` into speed, direction and functions. Both are tested on a PC
 (`test/host`).

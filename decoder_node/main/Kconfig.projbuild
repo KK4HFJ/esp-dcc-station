@@ -9,6 +9,13 @@ config DECODER_DCC_IN_GPIO
     int "GPIO the DCC signal comes in on (from the station's DCC out, plus GND)"
     default 19
 
+config DECODER_HW_CAPTURE
+    bool "Time edges with the MCPWM capture hardware (off = GPIO interrupt + esp_timer)"
+    default y
+    help
+        The capture unit latches a timer on each edge in hardware, so interrupt latency
+        doesn't add jitter. Every ESP32 with MCPWM has it (classic, S3).
+
 config DECODER_STEPPER_IN1
     int "ULN2003 IN1 GPIO"
     default 13
