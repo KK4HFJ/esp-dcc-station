@@ -10,7 +10,7 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node).**
+**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) written.**
 It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
 the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
 drives a decoder node. No track power control yet.
@@ -20,7 +20,8 @@ drives a decoder node. No track power control yet.
 | 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | **done**: tested 29 Nov 2026 (results below) |
-| 4 | Two outputs, each DCC, PROG or **DC (PWM, a cab)**, switched at run time; one Pololu DRV8874 per output, current sense and trip; programming track with ACK | |
+| 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | written, host-tested; bench test (LEDs, a pot) pending |
+| 4b | Programming track: service mode, ACK detection | |
 | 5 | Turnouts and accessories, roster in NVS | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -50,8 +51,9 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 
 | Command | Reply |
 |---|---|
-| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.3.0>`, the power state, `<H id state>` per turnout |
-| `<1>` `<0>` `<1 MAIN>` `<0 PROG>` `<1 JOIN>` | broadcast `<p1 A>` ... `<p1 MAIN>` |
+| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.0>`, the power state, `<H id state>` per turnout |
+| `<1>` `<0>` `<1 MAIN>` `<0 PROG>` `<1 JOIN>` `<1 A>` `<0 B>` | broadcast `<p1 A>` ... `<p1 MAIN>` (MAIN includes DC outputs) |
+| `<=>` `<= A MAIN>` `<= B DC 2>` `<= A DCX 3>` `<= B NONE>` | list / set what each output does (below) |
 | `<t cab speed dir>` / `<t cab>` | broadcast / reply `<l cab 0 speedByte functions>` |
 | `<F cab fn 0\|1>` (F0–F28) | broadcast `<l ...>` |
 | `<!>` | emergency stop, every loco |
@@ -59,6 +61,7 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 | `<JT>` `<JT id>` `<JR>` `<JR id>` `<JG>` `<JI>` `<#>` `<c>` | as DCC-EX |
 | `<D LOOPBACK>` | self-test (below) |
 | `<D STATS>` | packets sent: commands, refresh, idle |
+| `<D TRACKS>` | each output: mode, power, what it's driving, duty, mA, fault |
 
 Every change is broadcast to every client, so two panels follow each other. As on a DCC-EX station,
 `<s>` also re-broadcasts the power state to everyone.
@@ -69,7 +72,47 @@ really is.
 
 The turnouts and roster start as the [demo layout](https://github.com/KK4HFJ/dccex-panelworks/tree/main/mqtt/layout_sim)'s
 (turnouts 1–5, cabs 3 and 1225). Turnouts are sent as DCC accessory packets (coil on three times, then
-off). Track power is only reported for now: the H-bridge comes in phase 4.
+off).
+
+### Track outputs (phase 4)
+
+Two outputs, **A** and **B**, each a [Pololu DRV8874 carrier](https://www.pololu.com/product/4035), and
+each switchable at run time, as in DCC-EX's TrackManager:
+
+| Mode | The output carries | Powered by |
+|---|---|---|
+| `MAIN` | the DCC signal | `<1>`, `<1 MAIN>`, `<1 A>` |
+| `DC cab` / `DCX cab` | PWM (20 kHz): duty from that cab's speed step, polarity from its direction (`DCX`: reversed) | the same; drive it with `<t cab speed dir>` or MQTT `loco/<cab>/set`, like a loco |
+| `PROG` | programming track: service mode and ACK come in phase 4b. Until then it's only driven when JOINed (then it carries MAIN) | `<1 PROG>`, `<1 JOIN>` |
+| `NONE` | nothing | |
+
+The defaults suit DC cab control with block toggles: **A = `DC 1`, B = `DC 2`** (menuconfig → Track
+outputs). `<= A MAIN>` and every block on output A turns the layout into DCC with no rewiring. Modes are
+kept in NVS; every output starts **off** at boot. Changing an output's mode switches it off first.
+
+Each output's current is read every 1 ms (`<JI>` and MQTT `layout/current/*` give mA). Over the limit
+(2 A for MAIN/DC, 250 mA for PROG, menuconfig) for 10 ms, or with the driver's FLT pin low, the output is
+switched off and retried after 1, 2, 4, 8, then every 16 s (`<* Output A overload ... *>`); 10 s without
+a trip resets the back-off. `<JI>` shows `-1` (MQTT `SHORT`) while it's off.
+
+Wiring (per output; the classic ESP32's pins are in `main/board.h`):
+
+| DRV8874 | ESP32-S3, output A | output B |
+|---|---|---|
+| PH | GPIO 4 | GPIO 7 |
+| EN | GPIO 5 | GPIO 15 |
+| CS | GPIO 1 | GPIO 2 |
+| FLT | GPIO 6 | GPIO 16 |
+| SLP (both) | GPIO 17 | |
+| PMODE | **GND** (PH/EN mode) | |
+| GND | GND | |
+| VIN | track supply (12–15 V) | |
+| OUT1, OUT2 | the two rails of that output | |
+
+**Bench test without the drivers:** an LED (with a resistor) on EN shows the PWM getting brighter with
+the throttle, an LED on PH shows the direction (or flickers with DCC), a 10 k pot between 3.3 V and GND
+with its wiper on CS stands in for the current (about 2.2 V = 2 A trips it), and a jumper from FLT to
+GND fakes a driver fault. In MAIN mode the decoder node can listen on PH instead of GPIO 10.
 
 ### MQTT (phase 3)
 
@@ -82,7 +125,7 @@ broker's CA certificate in `main/mqtt_ca.pem`, which isn't committed), plus a lo
 | Topic | Payload |
 |---|---|
 | `layout/bridge/status` (retained, Last Will) | `online` / `offline` (the bridge's topic, so existing nodes work; change it in menuconfig) |
-| `layout/cs/info` | `DCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.3.0` |
+| `layout/cs/info` | `DCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.0` |
 | `layout/power/main`, `prog`, `join` | `ON` / `OFF` |
 | `layout/turnout/<id>`, `.../name` | `C` / `T`, the description |
 | `layout/loco/<cab>` | `{"speed": 40, "dir": "F", "estop": false, "functions": 1}` |
@@ -185,6 +228,7 @@ cd test/host
 I="-I../../components/dcc_core/include -I../../components/dcc_station/include"
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_dcc_core.c -o test_dcc_core && ./test_dcc_core
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_station.c -o test_station && ./test_station
+cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_tracks.c -o test_tracks && ./test_tracks
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_loco_decoder.c -o test_loco_decoder && ./test_loco_decoder
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c station_cli.c -o station_cli
 python3 compare_with_sim.py path/to/dccex-panelworks/dccex_sim.py ./station_cli
@@ -200,6 +244,10 @@ python3 compare_with_bridge.py path/to/dccex-panelworks/mqtt/dccex_mqtt_bridge.p
   turnout packets (coil on ×3, off ×1); power callback; defining a turnout; the whole chain from a
   command to decoded packets; and the phase 3 bench on paper: station → signal with ±4 µs jitter →
   decoder node at address 3 (speed 40, F0 on, another cab ignored, `<!>` stops it).
+- `test_tracks`: output modes and `<=>`; power per output (`<1 MAIN>` includes DC, `<0 B>`); DC duty
+  from a cab's speed (start duty, full, reverse, `DCX`, e-stop); `<JI>`/`<JG>`; the trip after 10 ms over
+  the limit or on a driver fault, the back-off 1, 2, 4, 8, 16 s, the reset after 10 s clean, and power-off
+  clearing a trip.
 - `test_loco_decoder`: the decoder node's logic: its address only (short and long), 128- and 28-step speeds,
   e-stop (its own and broadcast), reset, every function group.
 - `compare_with_bridge.py`: the MQTT mapping against dccex_mqtt_bridge.py (see MQTT above).

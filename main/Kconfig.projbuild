@@ -50,4 +50,44 @@ config STATION_MQTT_SKIP_CN_CHECK
         Only if the broker's certificate doesn't name the address you connect to (an IP
         address, say). The certificate is still checked against the CA.
 
+menu "Track outputs (phase 4)"
+
+config STATION_TRACK_A_MODE
+    string "Output A at first boot: MAIN, PROG, DC <cab>, DCX <cab> or NONE"
+    default "DC 1"
+    help
+        After that, <= A ...> changes it and it's kept in NVS.
+
+config STATION_TRACK_B_MODE
+    string "Output B at first boot"
+    default "DC 2"
+
+config STATION_TRACK_LIMIT_MA
+    int "Overload limit for MAIN and DC outputs, mA"
+    default 2000
+    help
+        The Pololu DRV8874 carrier: 2.1 A continuous without a heat sink, and the ESP32's ADC
+        reads its CS output up to about 2.8 A.
+
+config STATION_PROG_LIMIT_MA
+    int "Overload limit for a PROG output, mA"
+    default 250
+
+config STATION_CS_MV_PER_A
+    int "Current-sense output, mV per amp"
+    default 1100
+    help
+        Pololu DRV8874 carrier: about 1100 (1.1 V/A). Check with a meter and a known load.
+
+config STATION_DC_START_PERMILLE
+    int "DC: duty at speed step 1, in parts per 1000 (the start voltage)"
+    range 0 1000
+    default 150
+
+config STATION_DC_PWM_HZ
+    int "DC: PWM frequency, Hz"
+    default 20000
+
+endmenu
+
 endmenu

@@ -12,7 +12,7 @@ int main(void) {
   static station_t st;
   station_parser_t p = {0};
   scheduler_init(&s);
-  station_io_t io = {out, all, NULL, NULL, NULL};
+  station_io_t io = {out, all, NULL, NULL, NULL, NULL};
   station_init(&st, &s, &io, "HOST");
   char line[256];
   while (fgets(line, sizeof line, stdin)) {

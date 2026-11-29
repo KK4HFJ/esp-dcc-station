@@ -1,6 +1,7 @@
 // esp-dcc-station: a DCC command station that speaks the DCC-EX protocol and MQTT.
 //
-// The DCC signal comes out on DCC_MAIN_GPIO (3.3 V logic, for an H-bridge later). Commands
+// The DCC signal comes out on DCC_MAIN_GPIO (3.3 V logic). Two track outputs (A, B), each a
+// DRV8874 H-bridge, carry it (MAIN) or a DC cab's PWM (DC): see tracks_hw.c. Commands
 // arrive on the USB console and, with Wi-Fi set in menuconfig, on TCP port 2560, exactly as
 // a DCC-EX station's would: the PanelWorks desk panel, JMRI or Engine Driver can drive it.
 // With a broker set, it also publishes the layout/... topics of dccex_mqtt_bridge.py and
@@ -23,6 +24,7 @@
 #include "dcc_decode.h"
 #include "dcc_rmt.h"
 #include "scheduler.h"
+#include "tracks_hw.h"
 
 static const char *TAG = "station";
 
@@ -59,9 +61,12 @@ static void io_broadcast(void *ctx, const char *text) {
 
 static void io_power(void *ctx, bool main_on, bool prog_on) {
   (void)ctx;
-  // Phase 4 drives the H-bridge enable pins here.
-  ESP_LOGI(TAG, "track power: MAIN %s, PROG %s", main_on ? "on" : "off", prog_on ? "on" : "off");
+  // The outputs follow g_station.tracks by themselves (tracks_hw.c); this is just the log.
+  ESP_LOGI(TAG, "track power: A %s, B %s (MAIN %s, PROG %s)", g_station.tracks.t[0].on ? "on" : "off",
+           g_station.tracks.t[1].on ? "on" : "off", main_on ? "on" : "off", prog_on ? "on" : "off");
 }
+
+static void io_tracks_changed(void *ctx) { (void)ctx; tracks_hw_save(); }
 
 // ---- loopback self-test ----------------------------------------------------------------
 static volatile uint32_t loop_packets;
@@ -92,6 +97,7 @@ static bool io_diag(void *ctx, int client, const char *args) {
   (void)ctx;
   char line[160];
   if (!strcmp(args, "LOOPBACK")) { self_test(client); return true; }
+  if (!strcmp(args, "TRACKS")) { tracks_hw_diag(client); return true; }
   if (!strcmp(args, "STATS")) {
     snprintf(line, sizeof line, "<* packets %lu: commands %lu, refresh %lu, idle %lu *>\n",
              (unsigned long)sched.sent, (unsigned long)sched.sent_queued,
@@ -118,14 +124,16 @@ void app_main(void) {
 
   scheduler_init(&sched);
   scheduler_set_lock(sched_lock, sched_unlock);
-  station_io_t io = {io_reply, io_broadcast, io_power, io_diag, NULL};
+  station_io_t io = {io_reply, io_broadcast, io_power, io_diag, NULL, io_tracks_changed};
   station_init(&g_station, &sched, &io, BOARD_NAME);
+  tracks_hw_load();
 
   // Wi-Fi first: it writes calibration data to flash as it starts.
   net_start();
 
   dcc_stream_init(&stream, scheduler_next, &sched);
   ESP_ERROR_CHECK(dcc_rmt_start(DCC_MAIN_GPIO, &stream, TX_MEM_SYMBOLS));
+  tracks_hw_start();
   ESP_LOGI(TAG, "esp-dcc-station: DCC on GPIO %d; DCC-EX protocol on this console", DCC_MAIN_GPIO);
 
   console_start();

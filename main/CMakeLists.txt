@@ -4,11 +4,12 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/mqtt_ca.pem)
   set(embed "mqtt_ca.pem")
 endif()
 
-idf_component_register(SRCS "main.c" "net.c" "console.c" "mqtt_link.c"
+idf_component_register(SRCS "main.c" "net.c" "console.c" "mqtt_link.c" "tracks_hw.c"
                        INCLUDE_DIRS "."
                        REQUIRES dcc_core dcc_rmt dcc_station layout_mqtt
                        PRIV_REQUIRES esp_wifi esp_netif esp_event nvs_flash lwip vfs mqtt
                                      esp_driver_uart esp_driver_usb_serial_jtag
+                                     esp_driver_gpio esp_driver_ledc esp_adc
                        EMBED_TXTFILES ${embed})
 
 if(embed)

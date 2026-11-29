@@ -50,6 +50,10 @@ TrackManager and the EX-CSB1, the station gets **two outputs, A and B, each swit
 | `DC <cab>` | 20 kHz PWM (LEDC) through the H-bridge: duty from the cab's speed step, polarity from its direction | the same `<t cab speed dir>` / MQTT `loco/<cab>/set` as a loco |
 | `NONE` | off | |
 
+- Implementation (4a): `components/dcc_station/tracks.c` (modes, power, DC duty, trip; host-tested) and
+  `main/tracks_hw.c` (pins: in MAIN the PH pin gets the RMT signal through the GPIO matrix, the same
+  signal as DCC_MAIN_GPIO, so the loopback self-test still works; DC = LEDC PWM on EN). Pins in
+  `main/board.h`. Limits, CS scaling (mV/A), start duty and PWM frequency in menuconfig for now.
 - Commands follow DCC-EX's TrackManager: `<= A MAIN>`, `<= B DC 2>`, `<= A NONE>`, `<=>` lists them.
   Saved in NVS. Defaults for Steve's layout: `A = DC 1`, `B = DC 2` (cab 1 and cab 2).
 - So a DC output is driven exactly like a loco: the PanelWorks desk panel, Engine Driver, MQTT and n8n
@@ -116,6 +120,7 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
 ## Phases
 1. Packets + host tests, RMT waveform + loopback self-test. **Done, tested on an S3.**
 2. Scheduler, protocol, TCP 2560, USB serial. **Done, tested on an S3** (desk panel, bridge + layout simulator). Wi-Fi from menuconfig (NVS later); the RMT interrupt path is IRAM-safe.
-3. MQTT; decoder node. **Written; host-tested (MQTT matches dccex_mqtt_bridge.py; station → decoder chain on paper).** Hardware test pending.
-4. Two outputs, each DCC / PROG / DC (PWM, a cab) / off, switched at run time; H-bridges with current sense; trip; PROG + ACK. (DC cab control for Steve's layout now, DCC later on the same board.)
+3. MQTT; decoder node. **Done, tested** (S3 station on MQTT, classic decoder node with MCPWM-captured edges: 0 bad half-bits).
+4a. Two outputs, each MAIN / DC (PWM, a cab) / off, switched at run time; DRV8874 pins, current sense, trip, NVS. **Written, host-tested**; bench test with LEDs and a pot (the DRV8874s are 1–2 months away). (DC cab control for Steve's layout now, DCC later on the same board.)
+4b. PROG: service-mode packets on their own RMT channel, ACK detection (current, or the test-mode GPIO line).
 5. Turnouts and accessories, NVS roster; book chapter and an Instructable.

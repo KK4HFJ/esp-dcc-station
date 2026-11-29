@@ -10,7 +10,7 @@
 // "DCC-EX V-x.y.z" at the start of the <i...> reply and pick protocol features by the
 // version. This speaks the 5.x protocol, so it says so; the rest of the line says what it is.
 #define PROTOCOL_VERSION "5.6.6"
-#define STATION_VERSION  "0.3.0"
+#define STATION_VERSION  "0.4.0"
 
 static const station_roster_t default_roster[] = {
     {3, "SP 4449 GS-4", "Headlight/Bell/*Whistle/*Short whistle/Steam/Cab light"},
@@ -29,8 +29,7 @@ void station_init(station_t *st, scheduler_t *s, const station_io_t *io, const c
   st->sched = s;
   st->io = *io;
   snprintf(st->board, sizeof st->board, "%s", board);
-  st->trip_main_ma = 3000;
-  st->trip_prog_ma = 250;
+  tracks_init(&st->tracks);
   st->roster = default_roster;
   st->nroster = (int)(sizeof default_roster / sizeof default_roster[0]);
   // The demo layout's turnouts (as in dccex_sim.py and layout_sim/layout.json)
@@ -51,9 +50,22 @@ static void loco_line(station_t *st, uint16_t cab, char *out, size_t n) {
   else snprintf(out, n, "<l %u -1 128 0>\n", cab);
 }
 
+// main_on / prog_on, as clients understand them, from the outputs.
+static void sum_power(station_t *st) {
+  st->main_on = st->prog_on = false;
+  for (int i = 0; i < TRACKS; i++) {
+    const track_t *t = &st->tracks.t[i];
+    if (!t->on) continue;
+    if (track_is_main_like(t->mode)) st->main_on = true;
+    if (t->mode == TRACK_PROG) st->prog_on = true;
+  }
+}
+
 static void broadcast_power(station_t *st) {
   char out[160];
-  int n = snprintf(out, sizeof out, "<p%d A>\n<p%d B>\n", st->main_on, st->prog_on);
+  sum_power(st);
+  int n = 0;
+  for (int i = 0; i < TRACKS; i++) n += snprintf(out + n, sizeof out - n, "<p%d %c>\n", st->tracks.t[i].on, track_letter(i));
   int on = st->main_on + st->prog_on;
   if (on == 0) n += snprintf(out + n, sizeof out - n, "<p0>\n");
   else if (on == 2) n += snprintf(out + n, sizeof out - n, "<p1>\n");
@@ -64,6 +76,29 @@ static void broadcast_power(station_t *st) {
   }
   bcast(st, out);
   if (st->io.power) st->io.power(st->io.ctx, st->main_on, st->prog_on);
+}
+
+// <1>, <1 MAIN>, <1 PROG>, <1 JOIN>, <1 A> (and <0 ...>). Returns false if the argument is unknown.
+static bool set_power(station_t *st, bool on, const char *arg) {
+  tracks_t *ts = &st->tracks;
+  int k = arg ? track_index(arg) : -1;
+  if (!arg) {
+    for (int i = 0; i < TRACKS; i++) ts->t[i].on = on && ts->t[i].mode != TRACK_NONE;
+    st->joined = false;
+  } else if (!strcmp(arg, "MAIN")) {
+    for (int i = 0; i < TRACKS; i++) if (track_is_main_like(ts->t[i].mode)) ts->t[i].on = on;
+    st->joined = st->joined && on;
+  } else if (!strcmp(arg, "PROG")) {
+    for (int i = 0; i < TRACKS; i++) if (ts->t[i].mode == TRACK_PROG) ts->t[i].on = on;
+    st->joined = false;
+  } else if (!strcmp(arg, "JOIN") && on) {
+    for (int i = 0; i < TRACKS; i++) if (ts->t[i].mode != TRACK_NONE) ts->t[i].on = true;
+    st->joined = true;
+  } else if (k >= 0) {
+    ts->t[k].on = on && ts->t[k].mode != TRACK_NONE;
+    if (!on && ts->t[k].mode == TRACK_PROG) st->joined = false;
+  } else return false;
+  return true;
 }
 
 static void turnout_states(station_t *st, int c) {
@@ -121,14 +156,35 @@ void station_command(station_t *st, int c, const char *body) {
       turnout_states(st, c);
       return;
 
-    case '1': case '0': {
-      bool on = op == '1';
-      if (na == 0) { st->main_on = st->prog_on = on; st->joined = false; }
-      else if (!strcmp(a[0], "MAIN")) { st->main_on = on; st->joined = st->joined && on; }
-      else if (!strcmp(a[0], "PROG")) { st->prog_on = on; st->joined = false; }
-      else if (!strcmp(a[0], "JOIN") && on) { st->main_on = st->prog_on = st->joined = true; }
-      else { reply(st, c, "<X>\n"); return; }
+    case '1': case '0':
+      if (!set_power(st, op == '1', na ? a[0] : NULL)) { reply(st, c, "<X>\n"); return; }
       broadcast_power(st);
+      return;
+
+    case '=': {                                    // <=> list outputs, <= A MAIN>, <= B DC 2>
+      if (na == 0) {
+        for (int i = 0; i < TRACKS; i++) { track_line(&st->tracks, i, out, sizeof out); reply(st, c, out); }
+        return;
+      }
+      int k = track_index(a[0]);
+      track_mode_t m; uint16_t cab;
+      if (k < 0 || na < 2 || na > 3 || !track_parse(a[1], na == 3 ? a[2] : NULL, &m, &cab)) { reply(st, c, "<X>\n"); return; }
+      track_t *t = &st->tracks.t[k];
+      if (t->mode != m || t->cab != cab) {
+        bool was_on = t->on;
+        t->on = false;                             // a change of mode always turns the output off first
+        t->tripped = false;
+        if (t->mode == TRACK_PROG || m == TRACK_PROG) st->joined = false;
+        t->mode = m;
+        t->cab = cab;
+        if (st->io.tracks_changed) st->io.tracks_changed(st->io.ctx);
+        track_line(&st->tracks, k, out, sizeof out);
+        bcast(st, out);
+        if (was_on) broadcast_power(st);
+      } else {
+        track_line(&st->tracks, k, out, sizeof out);
+        reply(st, c, out);
+      }
       return;
     }
 
@@ -239,9 +295,14 @@ void station_command(station_t *st, int c, const char *body) {
         reply(st, c, out);
         return;
       }
-      if (what == 'I') { reply(st, c, "<jI 0 0>\n"); return; }       // current sensing: phase 4
-      if (what == 'G') {
-        snprintf(out, sizeof out, "<jG %d %d>\n", st->trip_main_ma, st->trip_prog_ma);
+      if (what == 'I' || what == 'G') {             // current per output, mA; limits per output
+        int m = snprintf(out, sizeof out, "<j%c", what);
+        for (int i = 0; i < TRACKS; i++) {
+          const track_t *t = &st->tracks.t[i];
+          int v = what == 'G' ? track_limit(&st->tracks, i) : (t->tripped ? -1 : t->ma);
+          m += snprintf(out + m, sizeof out - m, " %d", v);
+        }
+        snprintf(out + m, sizeof out - m, ">\n");
         reply(st, c, out);
         return;
       }
@@ -250,7 +311,8 @@ void station_command(station_t *st, int c, const char *body) {
     }
 
     case 'c':
-      snprintf(out, sizeof out, "<c CurrentMAIN 0 C Milli 0 %d 1 %d>\n", st->trip_main_ma, st->trip_main_ma);
+      snprintf(out, sizeof out, "<c CurrentMAIN %d C Milli 0 %d 1 %d>\n", st->tracks.t[0].ma,
+               track_limit(&st->tracks, 0), track_limit(&st->tracks, 0));
       reply(st, c, out);
       return;
 

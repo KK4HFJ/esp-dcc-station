@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "scheduler.h"
+#include "tracks.h"
 
 #define STATION_MAX_TURNOUTS 32
 
@@ -13,11 +14,13 @@ typedef struct {
   void (*reply)(void *ctx, int client, const char *text);
   // send text to every client
   void (*broadcast)(void *ctx, const char *text);
-  // track power changed (drive the H-bridge enables; phase 4)
+  // track power changed (the outputs read st->tracks themselves; this is for logging)
   void (*power)(void *ctx, bool main_on, bool prog_on);
   // <D ...> diagnostics; return true if handled
   bool (*diag)(void *ctx, int client, const char *args);
   void *ctx;
+  // an output's mode changed (<= ...): save it
+  void (*tracks_changed)(void *ctx);
 } station_io_t;
 
 typedef struct {
@@ -37,13 +40,13 @@ typedef struct {
 typedef struct {
   scheduler_t *sched;
   station_io_t io;
-  bool main_on, prog_on, joined;
+  bool main_on, prog_on, joined;  // main_on: any MAIN/DC output on; prog_on: any PROG output on
+  tracks_t tracks;
   station_turnout_t turnouts[STATION_MAX_TURNOUTS];
   int nturnouts;
   const station_roster_t *roster;
   int nroster;
   char board[24];                  // "ESP32-S3"
-  int trip_main_ma, trip_prog_ma;
 } station_t;
 
 // A per-client line assembler: feed it bytes, it calls station_command() per <...>.
