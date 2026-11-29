@@ -1,95 +1,133 @@
-// esp-dcc-station, phase 1: prove the DCC waveform.
+// esp-dcc-station, phase 2: a DCC command station that speaks the DCC-EX protocol.
 //
-// Sends a fixed set of packets round and round on DCC_MAIN_GPIO (cab 3 at speed step 40
-// forward with F0 on, cab 1225 stopped, a turnout command and idles), and every 30 seconds
-// reads its own output back on LOOPBACK_IN_GPIO (jumper the two pins), decodes it and checks
-// every half-bit against NMRA S-9.1. The report goes to the USB serial console.
+// The DCC signal comes out on DCC_MAIN_GPIO (3.3 V logic, for an H-bridge later). Commands
+// arrive on the USB console and, with Wi-Fi set in menuconfig, on TCP port 2560, exactly as
+// a DCC-EX station's would: the PanelWorks desk panel, JMRI or Engine Driver can drive it.
+//
+// <D LOOPBACK> reads the signal back on LOOPBACK_IN_GPIO (jumper the two pins) and checks
+// every bit; it also runs once at boot. <D STATS> shows what the scheduler has been sending.
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_attr.h"
+#include "nvs_flash.h"
+#include "sdkconfig.h"
 #include "board.h"
-#include "dcc_packet.h"
+#include "app.h"
 #include "dcc_stream.h"
 #include "dcc_decode.h"
 #include "dcc_rmt.h"
+#include "scheduler.h"
 
 static const char *TAG = "station";
 
-// ---- what we send ---------------------------------------------------------------------
-#define NPKT 6
-static dcc_packet_t sent[NPKT];
-static volatile int next_pkt;
+#if CONFIG_IDF_TARGET_ESP32S3
+#define BOARD_NAME "ESP32-S3"
+#else
+#define BOARD_NAME "ESP32"
+#endif
 
-// Called from the RMT interrupt: no blocking, no logging.
-static bool source(void *ctx, dcc_packet_t *out, uint8_t *preamble) {
+station_t g_station;
+SemaphoreHandle_t g_station_mutex;
+static scheduler_t sched;
+static dcc_stream_t stream;
+
+// ---- the scheduler is read from the RMT interrupt: a spinlock guards it -----------------
+static portMUX_TYPE sched_mux = portMUX_INITIALIZER_UNLOCKED;
+static void IRAM_ATTR sched_lock(void) { portENTER_CRITICAL_SAFE(&sched_mux); }
+static void IRAM_ATTR sched_unlock(void) { portEXIT_CRITICAL_SAFE(&sched_mux); }
+
+// ---- where the station's answers go ------------------------------------------------------
+static void io_reply(void *ctx, int client, const char *text) {
   (void)ctx;
-  int i = next_pkt;
-  *out = sent[i];
-  next_pkt = (i + 1) % NPKT;
-  *preamble = DCC_PREAMBLE_MAIN;
-  return true;
+  if (client == CLIENT_CONSOLE) console_send(text);
+  else net_send(client, text);
 }
 
-// ---- what we get back -----------------------------------------------------------------
-static uint32_t seen[NPKT], unexpected;
-
-static void on_packet(void *ctx, const dcc_packet_t *p) {
+static void io_broadcast(void *ctx, const char *text) {
   (void)ctx;
-  for (int i = 0; i < NPKT; i++)
-    if (dcc_packet_equal(p, &sent[i])) { seen[i]++; return; }
-  unexpected++;
+  console_send(text);
+  net_send_all(text);
 }
 
-static void self_test(dcc_decoder_t *d) {
-  memset(seen, 0, sizeof seen);
-  unexpected = 0;
-  dcc_decode_init(d, on_packet, NULL);
-  // Our own output should be exact, so check it much tighter than a decoder would accept.
-  esp_err_t err = dcc_rmt_loopback(LOOPBACK_IN_GPIO, 3000, d, RX_MEM_SYMBOLS);
-  if (err != ESP_OK) { ESP_LOGE(TAG, "loopback failed: %s", esp_err_to_name(err)); return; }
+static void io_power(void *ctx, bool main_on, bool prog_on) {
+  (void)ctx;
+  // Phase 4 drives the H-bridge enable pins here.
+  ESP_LOGI(TAG, "track power: MAIN %s, PROG %s", main_on ? "on" : "off", prog_on ? "on" : "off");
+}
 
-  bool timing = d->one_lo >= 55 && d->one_hi <= 61 && d->zero_lo >= 97 && d->zero_hi <= 103;
-  bool all_kinds = true;
-  for (int i = 0; i < NPKT; i++) all_kinds &= seen[i] > 0;
-  bool clean = d->bad_halves == 0 && d->checksum_errors == 0 && d->framing_errors == 0 && unexpected == 0;
-  bool pass = d->packets_ok > 0 && timing && all_kinds && clean;
+// ---- loopback self-test ----------------------------------------------------------------
+static volatile uint32_t loop_packets;
+static void IRAM_ATTR on_loop_packet(void *ctx, const dcc_packet_t *p) { (void)ctx; (void)p; loop_packets++; }
 
-  printf("\n--- DCC loopback self-test (GPIO %d -> GPIO %d) ---\n", DCC_MAIN_GPIO, LOOPBACK_IN_GPIO);
-  printf("packets decoded   %lu (speed 3: %lu, F0-4 3: %lu, speed 1225: %lu, accessory: %lu, idle: %lu, e-stop: %lu)\n",
-         (unsigned long)d->packets_ok, (unsigned long)seen[0], (unsigned long)seen[1], (unsigned long)seen[2],
-         (unsigned long)seen[3], (unsigned long)seen[4], (unsigned long)seen[5]);
-  printf("bits              %lu ones, %lu zeros\n", (unsigned long)d->bits_one, (unsigned long)d->bits_zero);
-  if (d->one_hi) printf("'1' half-bits     %u..%u us (NMRA 52-64, want 58)\n", d->one_lo, d->one_hi);
-  else printf("'1' half-bits     - (none received)\n");
-  if (d->zero_hi) printf("'0' half-bits     %u..%u us (NMRA >= 90, want 100)\n", d->zero_lo, d->zero_hi);
-  else printf("'0' half-bits     - (none received)\n");
-  printf("bad half-bits     %lu   checksum errors %lu   framing errors %lu   mispaired %lu   unexpected %lu\n",
-         (unsigned long)d->bad_halves, (unsigned long)d->checksum_errors, (unsigned long)d->framing_errors,
-         (unsigned long)d->mispaired, (unsigned long)unexpected);
-  printf("RESULT            %s\n\n", pass ? "PASS" : "FAIL");
+// Runs the test and writes the result to `client` as DCC-EX diagnostic lines <* ... *>.
+static void self_test(int client) {
+  static dcc_decoder_t d;
+  char line[160];
+  loop_packets = 0;
+  dcc_decode_init(&d, on_loop_packet, NULL);
+  esp_err_t err = dcc_rmt_loopback(LOOPBACK_IN_GPIO, 3000, &d, RX_MEM_SYMBOLS);
+  bool timing = d.one_lo >= 55 && d.one_hi <= 61 && d.zero_lo >= 97 && d.zero_hi <= 103;
+  bool clean = d.bad_halves == 0 && d.checksum_errors == 0 && d.framing_errors == 0;
+  bool pass = err == ESP_OK && d.packets_ok > 0 && timing && clean;
+  if (d.packets_ok == 0) {
+    snprintf(line, sizeof line, "<* LOOPBACK: nothing received on GPIO %d - jumper it to GPIO %d *>\n", LOOPBACK_IN_GPIO, DCC_MAIN_GPIO);
+  } else {
+    snprintf(line, sizeof line,
+             "<* LOOPBACK %s: %lu packets, '1' %u..%u us, '0' %u..%u us, bad %lu, checksum %lu, framing %lu *>\n",
+             pass ? "PASS" : "FAIL", (unsigned long)d.packets_ok, d.one_lo, d.one_hi, d.zero_lo, d.zero_hi,
+             (unsigned long)d.bad_halves, (unsigned long)d.checksum_errors, (unsigned long)d.framing_errors);
+  }
+  io_reply(NULL, client, line);
+}
+
+static bool io_diag(void *ctx, int client, const char *args) {
+  (void)ctx;
+  char line[160];
+  if (!strcmp(args, "LOOPBACK")) { self_test(client); return true; }
+  if (!strcmp(args, "STATS")) {
+    snprintf(line, sizeof line, "<* packets %lu: commands %lu, refresh %lu, idle %lu *>\n",
+             (unsigned long)sched.sent, (unsigned long)sched.sent_queued,
+             (unsigned long)sched.sent_refresh, (unsigned long)sched.sent_idle);
+    io_reply(NULL, client, line);
+    return true;
+  }
+  return false;
+}
+
+void app_feed(station_parser_t *p, int client, const char *data, int len) {
+  xSemaphoreTake(g_station_mutex, portMAX_DELAY);
+  station_feed(&g_station, p, client, data, len);
+  xSemaphoreGive(g_station_mutex);
 }
 
 void app_main(void) {
-  dcc_speed128(&sent[0], 3, dcc_speed_byte(40, true, false));
-  dcc_functions(&sent[1], 3, 0, 0x01);
-  dcc_speed128(&sent[2], 1225, dcc_speed_byte(0, true, false));
-  dcc_accessory(&sent[3], 1, 0, 1, false);
-  dcc_idle(&sent[4]);
-  dcc_speed128(&sent[5], 4, dcc_speed_byte(0, true, true));
-
-  static dcc_stream_t stream;
-  dcc_stream_init(&stream, source, NULL);
-  ESP_ERROR_CHECK(dcc_rmt_start(DCC_MAIN_GPIO, &stream, TX_MEM_SYMBOLS));
-  ESP_LOGI(TAG, "esp-dcc-station phase 1: DCC on GPIO %d. Jumper it to GPIO %d for the self-test.",
-           DCC_MAIN_GPIO, LOOPBACK_IN_GPIO);
-
-  static dcc_decoder_t dec;
-  for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    self_test(&dec);
-    ESP_LOGI(TAG, "%lu packets sent so far", (unsigned long)stream.packets);
-    vTaskDelay(pdMS_TO_TICKS(29000));
+  esp_err_t r = nvs_flash_init();
+  if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    nvs_flash_erase();
+    nvs_flash_init();
   }
+  g_station_mutex = xSemaphoreCreateMutex();
+
+  scheduler_init(&sched);
+  scheduler_set_lock(sched_lock, sched_unlock);
+  station_io_t io = {io_reply, io_broadcast, io_power, io_diag, NULL};
+  station_init(&g_station, &sched, &io, BOARD_NAME);
+
+  // Wi-Fi first: it writes calibration data to flash as it starts.
+  net_start();
+
+  dcc_stream_init(&stream, scheduler_next, &sched);
+  ESP_ERROR_CHECK(dcc_rmt_start(DCC_MAIN_GPIO, &stream, TX_MEM_SYMBOLS));
+  ESP_LOGI(TAG, "esp-dcc-station: DCC on GPIO %d; DCC-EX protocol on this console", DCC_MAIN_GPIO);
+
+  console_start();
+
+  vTaskDelay(pdMS_TO_TICKS(1000));
+  xSemaphoreTake(g_station_mutex, portMAX_DELAY);
+  self_test(CLIENT_CONSOLE);
+  xSemaphoreGive(g_station_mutex);
 }

@@ -9,6 +9,7 @@
 #include "driver/rmt_rx.h"
 #include "soc/soc_caps.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -20,7 +21,7 @@ static const uint8_t dummy = 0;            // the transmission's "data"; the enc
 
 // Called by the RMT driver (in its interrupt) whenever there's room for more symbols.
 // It never says "done", so the transmission never ends.
-static size_t encode_cb(const void *data, size_t data_size, size_t symbols_written,
+static size_t IRAM_ATTR encode_cb(const void *data, size_t data_size, size_t symbols_written,
                         size_t symbols_free, rmt_symbol_word_t *symbols, bool *done, void *arg) {
   (void)data; (void)data_size; (void)symbols_written;
   dcc_stream_t *s = arg;
@@ -70,7 +71,7 @@ typedef struct {
 
 // In the RMT interrupt: decode straight away (the decoder is a few lines of arithmetic per
 // half-bit), so the buffer can be reused for the next chunk.
-static bool rx_done_cb(rmt_channel_handle_t chan, const rmt_rx_done_event_data_t *ev, void *arg) {
+static bool IRAM_ATTR rx_done_cb(rmt_channel_handle_t chan, const rmt_rx_done_event_data_t *ev, void *arg) {
   (void)chan;
   rx_ctx_t *c = arg;
   for (size_t i = 0; i < ev->num_symbols; i++) {

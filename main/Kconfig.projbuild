@@ -1,0 +1,21 @@
+menu "esp-dcc-station"
+
+config STATION_WIFI_SSID
+    string "Wi-Fi network name (SSID)"
+    default ""
+    help
+        Leave empty for no Wi-Fi: the station then only talks over the USB console.
+
+config STATION_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config STATION_HOSTNAME
+    string "Network hostname"
+    default "dcc-station"
+
+config STATION_TCP_PORT
+    int "TCP port for the DCC-EX protocol"
+    default 2560
+
+endmenu

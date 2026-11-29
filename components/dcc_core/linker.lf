@@ -1,0 +1,7 @@
+# The bit stream and the decoder run inside the RMT interrupt. Keep them (code and
+# constants) in RAM so the interrupt keeps running while Wi-Fi or NVS writes to flash;
+# otherwise a flash write would stall it and stretch a DCC bit.
+[mapping:dcc_core]
+archive: libdcc_core.a
+entries:
+    * (noflash)
