@@ -73,6 +73,13 @@ config STATION_PROG_LIMIT_MA
     int "Overload limit for a PROG output, mA"
     default 250
 
+config STATION_ACK_MA
+    int "Programming track: ACK = this many mA over the baseline for 3 ms (0 = only the ACK pin)"
+    default 60
+    help
+        NMRA S-9.2.3: a decoder acknowledges with at least 60 mA for about 6 ms. <D ACK LIMIT mA>
+        changes it until the next boot. The bench ACK pin (PROG_ACK_GPIO in board.h) always counts.
+
 config STATION_CS_MV_PER_A
     int "Current-sense output, mV per amp"
     default 1100

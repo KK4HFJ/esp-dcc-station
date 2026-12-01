@@ -9,6 +9,10 @@
 //
 // <D LOOPBACK> reads the signal back on LOOPBACK_IN_GPIO (jumper the two pins) and checks
 // every bit; it also runs once at boot. <D STATS> shows what the scheduler has been sending.
+//
+// Programming track (phase 4b): service-mode packets come out on DCC_PROG_GPIO (a second RMT
+// channel); an output in PROG mode carries them. <R>, <W>, <V>, <B> as DCC-EX; <D PROG> shows the
+// ACK detection.
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -40,12 +44,15 @@ static const char *TAG = "station";
 station_t g_station;
 SemaphoreHandle_t g_station_mutex;
 static scheduler_t sched;
-static dcc_stream_t stream;
+static dcc_stream_t stream, prog_stream;
 
 // ---- the scheduler is read from the RMT interrupt: a spinlock guards it -----------------
 static portMUX_TYPE sched_mux = portMUX_INITIALIZER_UNLOCKED;
 static void IRAM_ATTR sched_lock(void) { portENTER_CRITICAL_SAFE(&sched_mux); }
 static void IRAM_ATTR sched_unlock(void) { portEXIT_CRITICAL_SAFE(&sched_mux); }
+static portMUX_TYPE prog_mux = portMUX_INITIALIZER_UNLOCKED;
+static void IRAM_ATTR prog_lock(void) { portENTER_CRITICAL_SAFE(&prog_mux); }
+static void IRAM_ATTR prog_unlock(void) { portEXIT_CRITICAL_SAFE(&prog_mux); }
 
 // ---- where the station's answers go ------------------------------------------------------
 static void io_reply(void *ctx, int client, const char *text) {
@@ -148,6 +155,8 @@ void app_main(void) {
   scheduler_set_lock(sched_lock, sched_unlock);
   station_io_t io = {io_reply, io_broadcast, io_power, io_diag, NULL, io_tracks_changed};
   station_init(&g_station, &sched, &io, BOARD_NAME);
+  prog_set_lock(prog_lock, prog_unlock);
+  g_station.prog.ack_ma = CONFIG_STATION_ACK_MA;
   tracks_hw_load();
 
   // Wi-Fi first: it writes calibration data to flash as it starts.
@@ -155,8 +164,11 @@ void app_main(void) {
 
   dcc_stream_init(&stream, scheduler_next, &sched);
   ESP_ERROR_CHECK(dcc_rmt_start(DCC_MAIN_GPIO, &stream, TX_MEM_SYMBOLS));
+  dcc_stream_init(&prog_stream, prog_next, &g_station.prog);
+  ESP_ERROR_CHECK(dcc_rmt_start(DCC_PROG_GPIO, &prog_stream, TX_MEM_SYMBOLS));
   tracks_hw_start();
-  ESP_LOGI(TAG, "esp-dcc-station: DCC on GPIO %d; DCC-EX protocol on this console", DCC_MAIN_GPIO);
+  ESP_LOGI(TAG, "esp-dcc-station: DCC on GPIO %d, PROG on GPIO %d (ACK pin %d); DCC-EX protocol on this console",
+           DCC_MAIN_GPIO, DCC_PROG_GPIO, PROG_ACK_GPIO);
 
   console_start();
   mqtt_link_start();

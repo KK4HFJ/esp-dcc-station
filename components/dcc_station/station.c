@@ -10,7 +10,7 @@
 // "DCC-EX V-x.y.z" at the start of the <i...> reply and pick protocol features by the
 // version. This speaks the 5.x protocol, so it says so; the rest of the line says what it is.
 #define PROTOCOL_VERSION "5.6.6"
-#define STATION_VERSION  "0.4.0"
+#define STATION_VERSION  "0.4.1"
 
 static const station_roster_t default_roster[] = {
     {3, "SP 4449 GS-4", "Headlight/Bell/*Whistle/*Short whistle/Steam/Cab light"},
@@ -30,6 +30,8 @@ void station_init(station_t *st, scheduler_t *s, const station_io_t *io, const c
   st->io = *io;
   snprintf(st->board, sizeof st->board, "%s", board);
   tracks_init(&st->tracks);
+  prog_init(&st->prog, 60);        // S-9.2.3: an ACK is at least 60 mA over the baseline
+  st->prog_track = -1;
   st->roster = default_roster;
   st->nroster = (int)(sizeof default_roster / sizeof default_roster[0]);
   // The demo layout's turnouts (as in dccex_sim.py and layout_sim/layout.json)
@@ -131,6 +133,90 @@ static bool num(const char *s, long *v) {
   char *end;
   *v = strtol(s, &end, 10);
   return s[0] && *end == 0;
+}
+
+
+// ---- programming track (phase 4b) -------------------------------------------------------
+// Replies follow the DCC-EX 5 command summary:
+//   <R>                -> <r addr>            <R cv>             -> <v cv value>
+//   <R cv n s>         -> <r n|s|cv value>    <W addr>           -> <w addr>
+//   <W cv value>       -> <r cv value>        <W cv value n s>   -> <r n|s|cv value>
+//   <V cv value>       -> <v cv value>        <V cv bit value>   -> <v cv bit value>
+//   <B cv bit value>   -> <r 0|0|cv bit value> (DCC++'s form)    <B cv bit value n s> -> <r n|s|cv bit value>
+// -1 in place of the value when it fails (no PROG output, JOINed, no ACK, overload).
+static void prog_reply(station_t *st, int c, prog_op_t op, int result) {
+  char out[80];
+  prog_t *p = &st->prog;
+  switch (op) {
+    case PROG_READ_ADDR: snprintf(out, sizeof out, "<r %d>\n", result); break;
+    case PROG_WRITE_ADDR: snprintf(out, sizeof out, "<w %d>\n", result); break;
+    case PROG_VERIFY_CV: snprintf(out, sizeof out, "<v %u %d>\n", p->cv, result); break;
+    case PROG_VERIFY_BIT: snprintf(out, sizeof out, "<v %u %u %d>\n", p->cv, p->bit, result); break;
+    case PROG_READ_CV:
+    case PROG_WRITE_CV:
+      if (st->prog_cb) snprintf(out, sizeof out, "<r %d|%d|%u %d>\n", st->prog_cb_num, st->prog_cb_sub, p->cv, result);
+      else if (op == PROG_READ_CV) snprintf(out, sizeof out, "<v %u %d>\n", p->cv, result);
+      else snprintf(out, sizeof out, "<r %u %d>\n", p->cv, result);
+      break;
+    case PROG_WRITE_BIT:
+      snprintf(out, sizeof out, "<r %d|%d|%u %u %d>\n", st->prog_cb ? st->prog_cb_num : 0, st->prog_cb ? st->prog_cb_sub : 0,
+               p->cv, p->bit, result);
+      break;
+    default: snprintf(out, sizeof out, "<X>\n");
+  }
+  reply(st, c, out);
+}
+
+static int prog_output(station_t *st) {
+  for (int i = 0; i < TRACKS; i++) if (st->tracks.t[i].mode == TRACK_PROG) return i;
+  return -1;
+}
+
+// Start a programming operation for client c, or answer -1 / <X> at once.
+static void prog_begin(station_t *st, int c, prog_op_t op, long cv, long bit, long value, bool cb, long cbn, long cbs) {
+  prog_t *p = &st->prog;
+  if (prog_busy(p)) { reply(st, c, "<X>\n"); return; }
+  bool range = op == PROG_READ_ADDR || (op == PROG_WRITE_ADDR ? cv >= 1 && cv <= 10239 : cv >= 1 && cv <= 1024);
+  if (op == PROG_VERIFY_BIT || op == PROG_WRITE_BIT) range = range && bit >= 0 && bit <= 7 && (value == 0 || value == 1);
+  if (op == PROG_VERIFY_CV || op == PROG_WRITE_CV) range = range && value >= 0 && value <= 255;
+  if (!range) { reply(st, c, "<X>\n"); return; }
+  // for the reply, even when it fails at once
+  p->cv = (uint16_t)cv; p->bit = (uint8_t)bit;
+  st->prog_cb = cb; st->prog_cb_num = (int)cbn; st->prog_cb_sub = (int)cbs;
+  int k = prog_output(st);
+  if (k < 0 || st->joined || st->tracks.t[k].tripped) { prog_reply(st, c, op, -1); return; }
+  track_t *t = &st->tracks.t[k];
+  bool fresh = !t->on;
+  if (!prog_start(p, op, (uint16_t)cv, (uint8_t)bit, (uint8_t)value, fresh, st->now)) { prog_reply(st, c, op, -1); return; }
+  st->prog_client = c;
+  st->prog_track = k;
+  st->prog_auto_off = fresh;
+  t->on = true;                                   // powered for the operation (the hardware follows within 1 ms)
+}
+
+void station_poll(station_t *st, uint32_t now_ms) {
+  st->now = now_ms;
+  prog_t *p = &st->prog;
+  if (!prog_busy(p)) return;
+  int k = st->prog_track;
+  const track_t *t = k >= 0 ? &st->tracks.t[k] : NULL;
+  if (!t || t->mode != TRACK_PROG || !t->on || t->tripped || st->joined) prog_abort(p);
+  if (prog_poll(p, now_ms) != PROG_DONE) return;
+  if (st->prog_auto_off && k >= 0 && st->tracks.t[k].mode == TRACK_PROG) st->tracks.t[k].on = false;
+  st->prog_auto_off = false;
+  prog_reply(st, st->prog_client, p->done_op, p->result);
+}
+
+static void prog_diag(station_t *st, int c) {
+  char out[200];
+  const prog_t *p = &st->prog;
+  int k = prog_output(st);
+  snprintf(out, sizeof out,
+           "<* PROG %s on output %c: baseline %d mA, ACK at +%d mA or the ACK pin; last operation: longest ACK %d ms, "
+           "peak +%d mA; %lu steps, %lu ACKs, %lu packets *>\n",
+           prog_busy(p) ? "busy" : "idle", k >= 0 ? track_letter(k) : '-', prog_baseline(p), p->ack_ma, p->last_run_ms,
+           p->last_peak_ma, (unsigned long)p->steps, (unsigned long)p->acks, (unsigned long)p->packets);
+  reply(st, c, out);
 }
 
 // ---- commands -------------------------------------------------------------------------
@@ -321,9 +407,51 @@ void station_command(station_t *st, int c, const char *body) {
       reply(st, c, out);
       return;
 
+    case 'R': {                                    // <R>, <R cv>, <R cv n s>
+      for (int i = 0; i < na && i < 4; i++) if (!num(a[i], &v[i])) { reply(st, c, "<X>\n"); return; }
+      if (na == 0) prog_begin(st, c, PROG_READ_ADDR, 0, 0, 0, false, 0, 0);
+      else if (na == 1) prog_begin(st, c, PROG_READ_CV, v[0], 0, 0, false, 0, 0);
+      else if (na == 3) prog_begin(st, c, PROG_READ_CV, v[0], 0, 0, true, v[1], v[2]);
+      else reply(st, c, "<X>\n");
+      return;
+    }
+
+    case 'W': {                                    // <W addr>, <W cv value>, <W cv value n s>
+      for (int i = 0; i < na && i < 4; i++) if (!num(a[i], &v[i])) { reply(st, c, "<X>\n"); return; }
+      if (na == 1) prog_begin(st, c, PROG_WRITE_ADDR, v[0], 0, 0, false, 0, 0);
+      else if (na == 2) prog_begin(st, c, PROG_WRITE_CV, v[0], 0, v[1], false, 0, 0);
+      else if (na == 4) prog_begin(st, c, PROG_WRITE_CV, v[0], 0, v[1], true, v[2], v[3]);
+      else reply(st, c, "<X>\n");
+      return;
+    }
+
+    case 'V': {                                    // <V cv value>, <V cv bit value>
+      for (int i = 0; i < na && i < 3; i++) if (!num(a[i], &v[i])) { reply(st, c, "<X>\n"); return; }
+      if (na == 2) prog_begin(st, c, PROG_VERIFY_CV, v[0], 0, v[1], false, 0, 0);
+      else if (na == 3) prog_begin(st, c, PROG_VERIFY_BIT, v[0], v[1], v[2], false, 0, 0);
+      else reply(st, c, "<X>\n");
+      return;
+    }
+
+    case 'B': {                                    // <B cv bit value>, <B cv bit value n s>
+      long w[5];
+      for (int i = 0; i < na && i < 5; i++) if (!num(a[i], &w[i])) { reply(st, c, "<X>\n"); return; }
+      if (na == 3) prog_begin(st, c, PROG_WRITE_BIT, w[0], w[1], w[2], false, 0, 0);
+      else if (na == 5) prog_begin(st, c, PROG_WRITE_BIT, w[0], w[1], w[2], true, w[3], w[4]);
+      else reply(st, c, "<X>\n");
+      return;
+    }
+
     case 'D': {
       const char *args = body + 1;
       while (*args == ' ') args++;
+      if (!strcmp(args, "PROG")) { prog_diag(st, c); return; }
+      if (!strncmp(args, "ACK LIMIT ", 10)) {      // <D ACK LIMIT mA>, as in DCC-EX
+        long lim;
+        if (num(args + 10, &lim) && lim >= 0 && lim <= 1000) { st->prog.ack_ma = (int)lim; prog_diag(st, c); return; }
+        reply(st, c, "<X>\n");
+        return;
+      }
       if (st->io.diag && st->io.diag(st->io.ctx, c, args)) return;
       reply(st, c, "<X>\n");
       return;

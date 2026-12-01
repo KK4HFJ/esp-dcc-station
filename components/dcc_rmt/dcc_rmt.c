@@ -15,8 +15,11 @@
 
 static const char *TAG = "dcc_rmt";
 
-static rmt_channel_handle_t tx_chan;
-static rmt_encoder_handle_t tx_enc;
+// MAIN and PROG: one never-ending transmission each
+#define DCC_RMT_MAX_TX 2
+static rmt_channel_handle_t tx_chan[DCC_RMT_MAX_TX];
+static rmt_encoder_handle_t tx_enc[DCC_RMT_MAX_TX];
+static int tx_count;
 // The transmission's "data" (the encoder ignores it). Must be in RAM, not const: with
 // CONFIG_RMT_ISR_IRAM_SAFE, rmt_transmit() refuses a payload in flash.
 static uint8_t dummy = 0;
@@ -39,6 +42,8 @@ static size_t IRAM_ATTR encode_cb(const void *data, size_t data_size, size_t sym
 }
 
 esp_err_t dcc_rmt_start(int gpio, dcc_stream_t *stream, int mem_symbols) {
+  if (tx_count >= DCC_RMT_MAX_TX) return ESP_ERR_NO_MEM;
+  int k = tx_count;
   rmt_tx_channel_config_t cfg = {
       .gpio_num = gpio,
       .clk_src = RMT_CLK_SRC_DEFAULT,
@@ -46,20 +51,20 @@ esp_err_t dcc_rmt_start(int gpio, dcc_stream_t *stream, int mem_symbols) {
       .mem_block_symbols = mem_symbols,
       .trans_queue_depth = 1,
   };
-  esp_err_t err = rmt_new_tx_channel(&cfg, &tx_chan);
+  esp_err_t err = rmt_new_tx_channel(&cfg, &tx_chan[k]);
   if (err != ESP_OK) return err;
   rmt_simple_encoder_config_t ecfg = {
       .callback = encode_cb,
       .arg = stream,
       .min_chunk_size = 1,
   };
-  err = rmt_new_simple_encoder(&ecfg, &tx_enc);
+  err = rmt_new_simple_encoder(&ecfg, &tx_enc[k]);
   if (err != ESP_OK) return err;
-  err = rmt_enable(tx_chan);
+  err = rmt_enable(tx_chan[k]);
   if (err != ESP_OK) return err;
   rmt_transmit_config_t tcfg = {.loop_count = 0};
-  err = rmt_transmit(tx_chan, tx_enc, &dummy, sizeof dummy, &tcfg);
-  if (err == ESP_OK) ESP_LOGI(TAG, "DCC out on GPIO %d", gpio);
+  err = rmt_transmit(tx_chan[k], tx_enc[k], &dummy, sizeof dummy, &tcfg);
+  if (err == ESP_OK) { tx_count++; ESP_LOGI(TAG, "DCC out on GPIO %d (TX %d, %d symbols)", gpio, k, mem_symbols); }
   return err;
 }
 

@@ -10,6 +10,14 @@
 //   station GPIO 10 (S3) -> GPIO 19 here, and GND -> GND
 //   ULN2003 IN1-IN4 -> GPIO 13, 14, 27, 33; ULN2003 + -> 5V (VIN), - -> GND
 //   F0 LED: GPIO 2 (the DevKit's blue LED); F1 LED: GPIO 23 (with a resistor)
+//   ACK line (phase 4b): GPIO 18 here -> the station's PROG_ACK_GPIO (13 on the S3)
+//
+// Service mode (programming track): loco_decoder answers verify/write packets; a "yes" is a
+// 6 ms high pulse on the ACK line (a real decoder pulses its motor current instead). CV1, 17,
+// 18 and 29 are kept in NVS, so a new address survives a reset; they're saved once service
+// mode has been quiet for 2 s (a flash write stalls the capture interrupt, and this way it
+// can't land in the middle of a programming sequence). The NVS CVs win over menuconfig's
+// address: `idf.py erase-flash` (or <W 3> from the station) puts it back.
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -22,6 +30,8 @@
 #include "esp_timer.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "nvs_flash.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 #include "dcc_decode.h"
 #include "loco_decoder.h"
@@ -135,6 +145,43 @@ static void motor_tick(void *arg) {
 
 static void led(int gpio, bool on) { if (gpio >= 0) gpio_set_level(gpio, on); }
 
+// ---- service mode: the ACK pulse and the CVs in NVS ---------------------------------------
+static esp_timer_handle_t ack_timer;
+
+static void ack_end(void *arg) { (void)arg; gpio_set_level(CONFIG_DECODER_ACK_GPIO, 0); }
+
+static void ack_pulse(void) {
+  if (CONFIG_DECODER_ACK_GPIO < 0) return;
+  esp_timer_stop(ack_timer);                       // harmless if it isn't running
+  gpio_set_level(CONFIG_DECODER_ACK_GPIO, 1);
+  esp_timer_start_once(ack_timer, CONFIG_DECODER_ACK_MS * 1000);
+}
+
+static void cvs_load(loco_decoder_t *d) {
+  uint8_t cv[4];                                   // 1, 17, 18, 29
+  size_t n = sizeof cv;
+  nvs_handle_t h;
+  if (nvs_open("decoder", NVS_READONLY, &h) != ESP_OK) return;
+  bool ok = nvs_get_blob(h, "cvs", cv, &n) == ESP_OK && n == sizeof cv;
+  nvs_close(h);
+  if (!ok) return;
+  loco_decoder_set_cv(d, 17, cv[1]);
+  loco_decoder_set_cv(d, 18, cv[2]);
+  loco_decoder_set_cv(d, 1, cv[0]);
+  loco_decoder_set_cv(d, 29, cv[3]);
+  ESP_LOGI(TAG, "CVs from NVS: CV1 %u, CV17 %u, CV18 %u, CV29 %u -> address %u", cv[0], cv[1], cv[2], cv[3], d->address);
+}
+
+static void cvs_save(const loco_decoder_t *d) {
+  uint8_t cv[4] = {d->cv1, d->cv17, d->cv18, d->cv29};
+  nvs_handle_t h;
+  if (nvs_open("decoder", NVS_READWRITE, &h) != ESP_OK) return;
+  nvs_set_blob(h, "cvs", cv, sizeof cv);
+  nvs_commit(h);
+  nvs_close(h);
+  ESP_LOGI(TAG, "CVs saved (address %u)", d->address);
+}
+
 static void apply(const loco_decoder_t *d) {
   float r = d->estop ? 0 : (float)d->speed * CONFIG_DECODER_MAX_RATE / 126.0f;
   target_rate = d->forward ? r : -r;
@@ -144,6 +191,18 @@ static void apply(const loco_decoder_t *d) {
 }
 
 void app_main(void) {
+  esp_err_t r = nvs_flash_init();
+  if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
+
+  // the ACK line, low = no ACK
+  if (CONFIG_DECODER_ACK_GPIO >= 0) {
+    gpio_reset_pin(CONFIG_DECODER_ACK_GPIO);
+    gpio_set_direction(CONFIG_DECODER_ACK_GPIO, GPIO_MODE_OUTPUT);
+    gpio_set_level(CONFIG_DECODER_ACK_GPIO, 0);
+  }
+  const esp_timer_create_args_t aargs = {.callback = ack_end, .name = "ack"};
+  ESP_ERROR_CHECK(esp_timer_create(&aargs, &ack_timer));
+
   // outputs
   for (int i = 0; i < 4; i++) { gpio_reset_pin(coil[i]); gpio_set_direction(coil[i], GPIO_MODE_OUTPUT); }
   coils(0);
@@ -164,24 +223,37 @@ void app_main(void) {
 
   static loco_decoder_t loco;
   loco_decoder_init(&loco, CONFIG_DECODER_ADDRESS);
-  ESP_LOGI(TAG, "DCC decoder, address %d: DCC in on GPIO %d, stepper on %d/%d/%d/%d",
-           CONFIG_DECODER_ADDRESS, CONFIG_DECODER_DCC_IN_GPIO, coil[0], coil[1], coil[2], coil[3]);
+  cvs_load(&loco);
+  ESP_LOGI(TAG, "DCC decoder, address %u: DCC in on GPIO %d, stepper on %d/%d/%d/%d, ACK on GPIO %d",
+           loco.address, CONFIG_DECODER_DCC_IN_GPIO, coil[0], coil[1], coil[2], coil[3], CONFIG_DECODER_ACK_GPIO);
 
-  int64_t last_packet = esp_timer_get_time(), last_report = last_packet;
-  bool lost = true;
+  int64_t last_packet = esp_timer_get_time(), last_report = last_packet, last_service = 0;
+  bool lost = true, cvs_dirty = false;
+  uint32_t prev_sm = 0;
   dcc_packet_t p;
   for (;;) {
     if (xQueueReceive(packets, &p, pdMS_TO_TICKS(100)) == pdTRUE) {
       last_packet = esp_timer_get_time();
       if (lost) { ESP_LOGI(TAG, "DCC signal found"); lost = false; }
+      uint16_t was = loco.address;
       int changed = loco_decoder_packet(&loco, &p);
-      if (changed) {
+      if (changed & LD_ACK) ack_pulse();                     // first: the station is timing it
+      if (loco.sm_packets != prev_sm) { prev_sm = loco.sm_packets; last_service = esp_timer_get_time(); }
+      if (changed & (LD_ACK | LD_CVS)) {
+        uint16_t cv = (uint16_t)((((p.b[0] & 3) << 8) | p.b[1]) + 1);
+        const char *what = (p.b[0] & 0x0C) == 0x0C ? "write" : (p.b[0] & 0x0C) == 0x04 ? "verify" : "bit";
+        printf("service: %s CV%u (%02X): ACK%s\n", what, cv, p.b[2], loco.address != was ? ", new address" : "");
+        if (loco.address != was) printf("address is now %u\n", loco.address);
+      }
+      if (changed & LD_CVS) cvs_dirty = true;
+      if (changed & (LD_SPEED | LD_FUNCTIONS)) {
         apply(&loco);
         printf("cab %d: speed %d %s%s, F0 %s, F1 %s\n", loco.address, loco.speed, loco.forward ? "forward" : "reverse",
                loco.estop ? " (E-STOP)" : "", loco.fmap & 1 ? "on" : "off", (loco.fmap >> 1) & 1 ? "on" : "off");
       }
     }
     int64_t now = esp_timer_get_time();
+    if (cvs_dirty && now - last_service > 2000000) { cvs_save(&loco); cvs_dirty = false; }
     if (!lost && now - last_packet > (int64_t)CONFIG_DECODER_SIGNAL_LOST_MS * 1000) {
       ESP_LOGW(TAG, "no DCC for %d ms: stopping", CONFIG_DECODER_SIGNAL_LOST_MS);
       lost = true;
@@ -190,8 +262,9 @@ void app_main(void) {
     if (now - last_report > 10000000) {
       static uint32_t prev_bad;
       last_report = now;
-      printf("packets %lu (for us %lu), bad half-bits %lu (+%lu in 10 s), checksum errors %lu, rate %.0f half-steps/s\n",
-             (unsigned long)loco.packets, (unsigned long)loco.for_us, (unsigned long)dec.bad_halves,
+      printf("packets %lu (for us %lu, service %lu, ACKs %lu), bad half-bits %lu (+%lu in 10 s), checksum errors %lu, rate %.0f half-steps/s\n",
+             (unsigned long)loco.packets, (unsigned long)loco.for_us, (unsigned long)loco.sm_packets,
+             (unsigned long)loco.sm_acks, (unsigned long)dec.bad_halves,
              (unsigned long)(dec.bad_halves - prev_bad), (unsigned long)dec.checksum_errors, rate);
       prev_bad = dec.bad_halves;
     }

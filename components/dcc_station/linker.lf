@@ -1,5 +1,6 @@
-# scheduler_next() is the packet source, called from the RMT interrupt: keep it in RAM.
+# scheduler_next() and prog_next() are packet sources, called from the RMT interrupt: keep them in RAM.
 [mapping:dcc_station]
 archive: libdcc_station.a
 entries:
     scheduler (noflash)
+    prog (noflash)

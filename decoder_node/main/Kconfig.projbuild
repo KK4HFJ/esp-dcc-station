@@ -41,6 +41,15 @@ config DECODER_F1_GPIO
     int "F1 LED GPIO, -1 = none"
     default 23
 
+config DECODER_ACK_GPIO
+    int "ACK line GPIO for service mode (to the station's PROG_ACK_GPIO), -1 = none"
+    default 18
+
+config DECODER_ACK_MS
+    int "ACK pulse length, ms (NMRA S-9.2.3: 6 +/- 1)"
+    range 1 20
+    default 6
+
 config DECODER_SIGNAL_LOST_MS
     int "Stop the motor if no DCC packet arrives for this long (ms)"
     default 1500

@@ -8,7 +8,11 @@
 //   MAIN (or PROG while JOINed): PH = the RMT DCC signal (routed through the GPIO matrix, the
 //        same signal as DCC_MAIN_GPIO), EN = high
 //   DC / DCX: PH = direction, EN = 20 kHz PWM (LEDC), duty from the cab's speed step
-//   off, NONE, tripped, PROG (until phase 4b): EN = low
+//   PROG (not JOINed): PH = the RMT service-mode signal from DCC_PROG_GPIO, EN = high
+//   off, NONE, tripped: EN = low
+//
+// Programming track: every tick the PROG output's current and the bench ACK pin go to
+// prog_sample(); while an operation runs, station_poll() moves it on and sends the answer.
 //
 // A 1 ms task reads the current, runs the trip logic and updates the pins. No H-bridge yet?
 // An LED on EN shows the PWM, an LED on PH the direction, a pot on CS fakes the current and a
@@ -46,7 +50,7 @@ static const out_pins_t pins[TRACKS] = {
 #define PWM_BITS 10
 #define PWM_FULL (1 << PWM_BITS)                     // LEDC: duty == 2^bits is 100 % on
 
-typedef enum { DRIVE_OFF, DRIVE_DCC, DRIVE_DC } drive_t;
+typedef enum { DRIVE_OFF, DRIVE_DCC, DRIVE_DC, DRIVE_PROG } drive_t;
 
 typedef struct {
   drive_t drive;
@@ -60,6 +64,7 @@ typedef struct {
 static out_state_t outs[TRACKS];
 static adc_oneshot_unit_handle_t adc;
 static uint32_t dcc_signal;                          // the GPIO-matrix signal the RMT drives
+static uint32_t prog_signal;                         // ...and the PROG one
 
 // ---- pins --------------------------------------------------------------------------------
 static void set_duty(int i, int duty) {
@@ -69,8 +74,8 @@ static void set_duty(int i, int duty) {
   ledc_update_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)i);
 }
 
-static void ph_dcc(int i) {
-  esp_rom_gpio_connect_out_signal(pins[i].ph, dcc_signal, false, false);
+static void ph_dcc(int i, uint32_t signal) {
+  esp_rom_gpio_connect_out_signal(pins[i].ph, signal, false, false);
 }
 
 static void ph_gpio(int i, int level) {
@@ -83,7 +88,8 @@ static void ph_gpio(int i, int level) {
 static void set_drive(int i, drive_t d) {
   if (outs[i].drive == d) return;
   set_duty(i, 0);
-  if (d == DRIVE_DCC) ph_dcc(i);
+  if (d == DRIVE_DCC) ph_dcc(i, dcc_signal);
+  else if (d == DRIVE_PROG) ph_dcc(i, prog_signal);
   else ph_gpio(i, 0);
   outs[i].drive = d;
 }
@@ -109,6 +115,12 @@ static adc_cali_handle_t make_cali(adc_unit_t unit, adc_channel_t chan) {
 }
 
 // ---- the 1 ms loop -----------------------------------------------------------------------
+// The first output in PROG mode is the programming track (as station.c picks it).
+static int prog_output(void) {
+  for (int i = 0; i < TRACKS; i++) if (g_station.tracks.t[i].mode == TRACK_PROG) return i;
+  return -1;
+}
+
 static void report(int i, track_event_t ev, int ma, bool fault) {
   char line[120];
   const track_t *t = &g_station.tracks.t[i];
@@ -132,6 +144,7 @@ static void tracks_task(void *arg) {
     vTaskDelay(1);                                   // FREERTOS_HZ = 1000: about every 1 ms, always yielding
     uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     tracks_t *ts = &g_station.tracks;
+    g_station.now = now;                             // a programming command starts its clock from this
     for (int i = 0; i < TRACKS; i++) {
       track_t *t = &ts->t[i];
       int ma = read_ma(i);
@@ -140,14 +153,17 @@ static void tracks_task(void *arg) {
       t->ma = outs[i].ma_avg / 16;
       track_event_t ev = tracks_sample(ts, i, ma, fault, now);
       if (ev != TRACK_EV_NONE) report(i, ev, ma, fault);
+      if (t->mode == TRACK_PROG && i == prog_output())
+        prog_sample(&g_station.prog, ma, gpio_get_level(PROG_ACK_GPIO) == 1, now);
 
       drive_t want = DRIVE_OFF;
       if (track_live(t)) {
         if (t->mode == TRACK_MAIN || (t->mode == TRACK_PROG && g_station.joined)) want = DRIVE_DCC;
+        else if (t->mode == TRACK_PROG) want = DRIVE_PROG;
         else if (t->mode == TRACK_DC || t->mode == TRACK_DCX) want = DRIVE_DC;
       }
       if (want != outs[i].drive) { set_drive(i, want); continue; }   // EN low for this tick
-      if (want == DRIVE_DCC) { set_duty(i, PWM_FULL); continue; }
+      if (want == DRIVE_DCC || want == DRIVE_PROG) { set_duty(i, PWM_FULL); continue; }
       if (want == DRIVE_DC) {
         uint8_t sb = 0; uint32_t fm;
         bool fwd = true;
@@ -161,6 +177,12 @@ static void tracks_task(void *arg) {
         continue;
       }
       set_duty(i, 0);
+    }
+    // A programming operation: next step, or its answer. Never wait for the station here (the
+    // trip timing runs in this loop); if a command holds it, try again next tick.
+    if (prog_busy(&g_station.prog) && xSemaphoreTake(g_station_mutex, 0) == pdTRUE) {
+      station_poll(&g_station, now);
+      xSemaphoreGive(g_station_mutex);
     }
   }
 }
@@ -207,6 +229,13 @@ void tracks_hw_load(void) {
 void tracks_hw_start(void) {
   // Which matrix signal drives DCC_MAIN_GPIO (the RMT TX channel): PH pins in MAIN mode get it too.
   dcc_signal = REG_GET_FIELD(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * DCC_MAIN_GPIO, GPIO_FUNC0_OUT_SEL);
+  prog_signal = REG_GET_FIELD(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * DCC_PROG_GPIO, GPIO_FUNC0_OUT_SEL);
+  ESP_LOGI(TAG, "matrix signals: MAIN %lu, PROG %lu", (unsigned long)dcc_signal, (unsigned long)prog_signal);
+
+  // the bench ACK line: high = ACK; pulled down so an open input reads no ACK
+  gpio_reset_pin(PROG_ACK_GPIO);
+  gpio_set_direction(PROG_ACK_GPIO, GPIO_MODE_INPUT);
+  gpio_pulldown_en(PROG_ACK_GPIO);
 
   // SLEEP low (drivers asleep) while everything else is set up
   gpio_reset_pin(TRACK_SLEEP_GPIO);
@@ -261,9 +290,9 @@ void tracks_hw_diag(int client) {
   char line[160];
   for (int i = 0; i < TRACKS; i++) {
     const track_t *t = &g_station.tracks.t[i];
-    const char *d = outs[i].drive == DRIVE_DCC ? "DCC" : outs[i].drive == DRIVE_DC ? "PWM" : "off";
+    const char *d = outs[i].drive == DRIVE_DCC ? "DCC" : outs[i].drive == DRIVE_PROG ? "PROG" : outs[i].drive == DRIVE_DC ? "PWM" : "off";
     char ph[8];
-    if (outs[i].drive == DRIVE_DCC) snprintf(ph, sizeof ph, "DCC");
+    if (outs[i].drive == DRIVE_DCC || outs[i].drive == DRIVE_PROG) snprintf(ph, sizeof ph, "%s", d);
     else snprintf(ph, sizeof ph, "%d", outs[i].ph_level);
     snprintf(line, sizeof line, "<* Output %c %s%s%.0u: power %s%s, driving %s, duty %d%%, PH %s, %d mA (limit %d), fault %s *>\n",
              track_letter(i), track_mode_name(t->mode), t->cab ? " " : "", t->cab, t->on ? "on" : "off",

@@ -21,7 +21,7 @@ drives a decoder node. No track power control yet.
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | **done**: tested 29 Nov 2026 (results below) |
 | 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | **bench-tested** 29 Nov 2026 with LEDs and a pot (results below); real current waits for the DRV8874s |
-| 4b | Programming track: service mode, ACK detection | |
+| 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **written, host-tested** 1 Dec 2026 (the whole loop on a PC); bench test next |
 | 5 | Turnouts and accessories, roster in NVS | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -51,7 +51,7 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 
 | Command | Reply |
 |---|---|
-| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.0>`, the power state, `<H id state>` per turnout |
+| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.1>`, the power state, `<H id state>` per turnout |
 | `<1>` `<0>` `<1 MAIN>` `<0 PROG>` `<1 JOIN>` `<1 A>` `<0 B>` | broadcast `<p1 A>` ... `<p1 MAIN>` (MAIN includes DC outputs) |
 | `<=>` `<= A MAIN>` `<= B DC 2>` `<= A DCX 3>` `<= B NONE>` | list / set what each output does (below) |
 | `<t cab speed dir>` / `<t cab>` | broadcast / reply `<l cab 0 speedByte functions>` |
@@ -62,6 +62,8 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 | `<D LOOPBACK>` | self-test (below) |
 | `<D STATS>` | packets sent: commands, refresh, idle |
 | `<D TRACKS>` | each output: mode, power, what it's driving, duty, mA, fault |
+| `<R>` `<R cv>` `<W addr>` `<W cv value>` `<V cv value>` `<V cv bit value>` `<B cv bit value>` | programming track (below) |
+| `<D PROG>`, `<D ACK LIMIT mA>` | programming track: ACK baseline, the last operation's longest ACK and peak; set the ACK threshold |
 
 Every change is broadcast to every client, so two panels follow each other. As on a DCC-EX station,
 `<s>` also re-broadcasts the power state to everyone.
@@ -83,7 +85,7 @@ each switchable at run time, as in DCC-EX's TrackManager:
 |---|---|---|
 | `MAIN` | the DCC signal | `<1>`, `<1 MAIN>`, `<1 A>` |
 | `DC cab` / `DCX cab` | PWM (20 kHz): duty from that cab's speed step, polarity from its direction (`DCX`: reversed) | the same; drive it with `<t cab speed dir>` or MQTT `loco/<cab>/set`, like a loco |
-| `PROG` | programming track: service mode and ACK come in phase 4b. Until then it's only driven when JOINed (then it carries MAIN) | `<1 PROG>`, `<1 JOIN>` |
+| `PROG` | the programming track: service-mode packets (below). While JOINed it carries MAIN instead | `<1 PROG>`, `<1 JOIN>`; and by itself for each programming command |
 | `NONE` | nothing | |
 
 The defaults suit DC cab control with block toggles: **A = `DC 1`, B = `DC 2`** (menuconfig → Track
@@ -113,6 +115,39 @@ Wiring (per output; the classic ESP32's pins are in `main/board.h`):
 the throttle, an LED on PH shows the direction (or flickers with DCC), a 10 k pot between 3.3 V and GND
 with its wiper on CS stands in for the current (about 2.2 V = 2 A trips it), and a jumper from FLT to
 GND fakes a driver fault. In MAIN mode the decoder node can listen on PH instead of GPIO 10.
+
+### Programming track (phase 4b)
+
+An output set to `PROG` (`<= B PROG>`) carries the service-mode signal, which has its own RMT channel
+(S3 GPIO 12, classic GPIO 21) and its own packet source, routed to that output's PH pin like MAIN. Each
+command switches the output on by itself (20 reset packets first, for the decoder to wake), and off
+again afterwards if it was off. Written from NMRA S-9.2.3, direct mode:
+
+| Command | Does | Reply (as DCC-EX 5) |
+|---|---|---|
+| `<R cv>` | 8 bit verifies, then a byte verify to confirm (tried twice) | `<v cv value>` |
+| `<R cv n s>` | the same (JMRI's callback form) | `<r n\|s\|cv value>` |
+| `<W cv value>` / `<W cv value n s>` | write, then verify (tried twice) | `<r cv value>` / `<r n\|s\|cv value>` |
+| `<V cv value>` | verify the guess; if wrong, read it | `<v cv value>` |
+| `<V cv bit value>` | verify the bit; if wrong, the other value | `<v cv bit value>` |
+| `<B cv bit value>` | write a bit, then verify it | `<r 0\|0\|cv bit value>` |
+| `<R>` | CV29; then CV17 + CV18 (long) or CV1 (short) | `<r addr>` |
+| `<W addr>` | 1–127: CV1, CV29 bit 5 clear; 128–10239: CV17, CV18, CV29 bit 5 set | `<w addr>` |
+
+`-1` in place of the value when it fails: no ACK, no PROG output, JOINed, an overload, or the output
+switched off part way. A second programming command while one runs gets `<X>`. A read takes about 1 s,
+`<R>` 2–3 s.
+
+Each step is reset ×3, the packet ×5, then reset ×1 (verify) or ×6 (write, for the decoder to recover),
+then 20 ms more of resets so the last packets have really left the RMT buffer. An **ACK** counts when,
+during the packets and the resets after them, the PROG output's current is at least 60 mA over its
+baseline (a slow average taken outside those windows; `<D ACK LIMIT mA>`, menuconfig) **or** the ACK pin
+(S3 GPIO 13, classic GPIO 22) is high, for at least 3 ms in a row. A decoder answers with 6 ms.
+
+**Bench test without an H-bridge:** the decoder node answers in service mode and pulses an ACK line
+(its GPIO 18) for 6 ms. Wire the node's DCC input to output B's PH pin (GPIO 7) and its GPIO 18 to the
+station's GPIO 13, `<= B PROG>`, `<D ACK LIMIT 0>` (the pin only, since nothing real is on CS), then
+`<R 1>` → `<v 1 3>`.
 
 ### MQTT (phase 3)
 
@@ -251,6 +286,7 @@ cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_dcc_core.c -o te
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_station.c -o test_station && ./test_station
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_tracks.c -o test_tracks && ./test_tracks
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_loco_decoder.c -o test_loco_decoder && ./test_loco_decoder
+cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_prog.c -o test_prog && ./test_prog
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c station_cli.c -o station_cli
 python3 compare_with_sim.py path/to/dccex-panelworks/dccex_sim.py ./station_cli
 cc -std=c11 -Wall -Wextra -I../../components/layout_mqtt/include ../../components/layout_mqtt/layout_mqtt.c lm_cli.c -o lm_cli
@@ -270,7 +306,20 @@ python3 compare_with_bridge.py path/to/dccex-panelworks/mqtt/dccex_mqtt_bridge.p
   the limit or on a driver fault, the back-off 1, 2, 4, 8, 16 s, the reset after 10 s clean, and power-off
   clearing a trip.
 - `test_loco_decoder`: the decoder node's logic: its address only (short and long), 128- and 28-step speeds,
-  e-stop (its own and broadcast), reset, every function group.
+  e-stop (its own and broadcast), reset, every function group; service mode (only after a reset, only
+  on the second identical packet and only once, verify/write byte and bit, CV1/17/18/29 changing the
+  address, CV7/8 read-only, unknown CVs never answered).
+- `test_prog`: the programming track. On its own: the packet sequence of each step (reset ×3, packet ×5,
+  reset ×1 or ×6; 20 resets after power-on), the ACK debounce (2 ms isn't one, 3 ms is), the current
+  baseline, the grace time, abort, the step timeout, range checks. Then **the whole loop**: station →
+  PROG packets → bit stream timed from the real bit lengths → `dcc_decode` → the decoder node's
+  `loco_decoder` in service mode → a 6 ms ACK on the pin, or as +75 mA of current → back into the
+  station → the reply. Run four times: ACK by pin or by current, with no delay or with a 96-bit RMT
+  buffer between the packet source and the wire. Checks `<R 1>` → `<v 1 3>`, `<W 1 5>`, `<R>` → `<r 5>`,
+  `<W 1225>` and `<R>` → `<r 1225>`, `<W 3>`, the callback forms, `<V>` right and wrong guesses (byte and
+  bit), `<B>`, a CV the decoder hasn't got, a read-only CV, no decoder at all, `<X>` while busy, the
+  output already on or switched off part way, JOINed, no PROG output, PROG on output A, bad arguments,
+  `<D PROG>`.
 - `compare_with_bridge.py`: the MQTT mapping against dccex_mqtt_bridge.py (see MQTT above).
 - `compare_with_sim.py`: sends 46 commands (good and bad) to
   [dccex_sim.py](https://github.com/KK4HFJ/dccex-panelworks) and to this station, and checks every reply

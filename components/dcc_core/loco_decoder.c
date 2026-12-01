@@ -6,6 +6,68 @@ void loco_decoder_init(loco_decoder_t *d, uint16_t address) {
   memset(d, 0, sizeof *d);
   d->address = address;
   d->forward = true;
+  d->cv7 = 1;                      // version
+  d->cv8 = 13;                     // NMRA manufacturer ID 13: public domain and do-it-yourself
+  d->cv29 = 0x06;                  // 28/128 speed steps, analog conversion on
+  if (address <= 127) {
+    d->cv1 = (uint8_t)address;
+    d->cv17 = 0xC0;
+    d->cv18 = 0;
+  } else {
+    d->cv1 = 3;
+    d->cv17 = (uint8_t)(0xC0 | (address >> 8));
+    d->cv18 = (uint8_t)(address & 0xFF);
+    d->cv29 |= 0x20;
+  }
+}
+
+int loco_decoder_cv(const loco_decoder_t *d, uint16_t cv) {
+  switch (cv) {
+    case 1: return d->cv1;
+    case 7: return d->cv7;
+    case 8: return d->cv8;
+    case 17: return d->cv17;
+    case 18: return d->cv18;
+    case 29: return d->cv29;
+    default: return -1;
+  }
+}
+
+bool loco_decoder_set_cv(loco_decoder_t *d, uint16_t cv, uint8_t v) {
+  switch (cv) {
+    case 1: if (v < 1 || v > 127) return false; d->cv1 = v; break;
+    case 17: if (v < 0xC0 || v > 0xE7) return false; d->cv17 = v; break;
+    case 18: d->cv18 = v; break;
+    case 29: d->cv29 = v; break;
+    default: return false;          // 7, 8 read-only; others not kept
+  }
+  uint16_t a = (d->cv29 & 0x20) ? (uint16_t)(((d->cv17 & 0x3F) << 8) | d->cv18) : d->cv1;
+  if (a >= 1 && a <= 10239) d->address = a;
+  return true;
+}
+
+// 0111CCAA AAAAAAAA DDDDDDDD: CC 01 verify byte, 11 write byte, 10 bit manipulation (111KDBBB)
+static int service(loco_decoder_t *d, const dcc_packet_t *p) {
+  d->sm_packets++;
+  if (dcc_packet_equal(p, &d->sm_last)) { if (d->sm_count < 255) d->sm_count++; }
+  else { d->sm_last = *p; d->sm_count = 1; }
+  if (d->sm_count != 2) return 0;                              // act once, on the second copy
+  const uint8_t *b = p->b;
+  uint8_t cc = (b[0] >> 2) & 3, data = b[2];
+  uint16_t cv = (uint16_t)((((b[0] & 3) << 8) | b[1]) + 1);
+  int v = loco_decoder_cv(d, cv);
+  int r = 0;
+  if (cc == 1) r = (v >= 0 && v == data) ? LD_ACK : 0;
+  else if (cc == 3) r = loco_decoder_set_cv(d, cv, data) ? LD_ACK | LD_CVS : 0;
+  else if (cc == 2 && (data & 0xE0) == 0xE0 && v >= 0) {
+    int bit = data & 7, val = (data >> 3) & 1;
+    if (data & 0x10) {                                         // write the bit
+      uint8_t nv = (uint8_t)(val ? (v | (1 << bit)) : (v & ~(1 << bit)));
+      r = loco_decoder_set_cv(d, cv, nv) ? LD_ACK | LD_CVS : 0;
+    } else r = (((v >> bit) & 1) == val) ? LD_ACK : 0;
+  }
+  if (r & LD_ACK) d->sm_acks++;
+  return r;
 }
 
 static int set_speed(loco_decoder_t *d, int speed, bool fwd, bool estop) {
@@ -27,6 +89,10 @@ int loco_decoder_packet(loco_decoder_t *d, const dcc_packet_t *p) {
   if (p->len < 3 || dcc_xor(p->b, p->len) != 0) return 0;
   d->packets++;
   const uint8_t *b = p->b;
+  bool is_reset = p->len == 3 && b[0] == 0 && b[1] == 0;
+  if (p->len == 4 && (b[0] & 0xF0) == 0x70 && d->sm_ready) return service(d, p);
+  d->sm_ready = is_reset;          // service mode starts after a reset; anything else ends it
+  if (is_reset) d->sm_count = 0;
   int n = p->len - 1;              // bytes before the XOR byte
   int i;                           // index of the instruction byte
   bool broadcast = false;

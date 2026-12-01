@@ -83,13 +83,33 @@ with every output off.
 from the throttle); a power resistor across an output to check the current reading and the trip; the
 loopback self-test for MAIN.
 
-## 5. Programming track ACK (phase 4)
-Decoder ACK = at least 60 mA for about 6 ms over the baseline on PROG. **Test mode:** ACK read from a GPIO
-line, pulsed by the decoder node, so it works with no booster.
+## 5. Programming track (phase 4b)
+- **Signal:** a second RMT TX channel (S3 GPIO 12, classic GPIO 21) with its own `dcc_stream`, whose
+  packet source is `prog_next()` (`components/dcc_station/prog.c`): 22-bit preambles, idles when nothing
+  runs, resets between steps. A PH pin in PROG mode gets it through the GPIO matrix, read from that pin's
+  `GPIO_FUNCn_OUT_SEL`, as MAIN does. While JOINed, PROG carries MAIN. RMT memory: S3 TX 2 × 96 (all four
+  blocks); classic 128 + 128 TX + 256 loopback RX = 512.
+- **Steps (S-9.2.3 direct mode):** verify = reset ×3, verify ×5, reset ×1; write = reset ×3, write ×5,
+  reset ×6. After power-on, 20 resets first. Each step ends 20 ms after its last packet is handed over, so
+  the packets still in the RMT buffer (up to ~96 bits) are on the track before the ACK window closes.
+- **Operations:** `<R cv>` = 8 bit verifies + a byte verify (tried twice); `<W cv v>` = write + verify;
+  `<V cv v>` = verify, else read; `<V cv b v>` = verify the bit, else the other value; `<B cv b v>` = write
+  bit + verify bit; `<R>` = CV29, then CV17/18 or CV1; `<W addr>` = CV1 + CV29.5 = 0, or CV17, CV18 +
+  CV29.5 = 1. Replies follow DCC-EX 5's command summary (`<v cv value>`, the callback form
+  `<r n|s|cv value>`, `<w addr>`, `<r addr>`), -1 on failure. A non-blocking state machine: the station
+  starts it, `station_poll()` (every 1 ms, from the tracks task) moves it on and sends the answer to the
+  client that asked.
+- **ACK:** at least 60 mA (menuconfig, `<D ACK LIMIT>`) over the baseline, or the ACK pin high, for 3
+  samples (~3 ms) in a row inside the window. The baseline is a ~16 ms average of the PROG output's
+  current, updated only outside the windows. **Test mode:** the ACK pin (S3 GPIO 13), pulsed for 6 ms by
+  the decoder node, so it works with no H-bridge.
+- **Decoder node service mode** (`loco_decoder.c`): a `0111CCAA` packet counts only after a reset or
+  another service packet, and acts once, on the second identical copy. CVs 1, 7, 8, 17, 18, 29; writes to
+  1/17/18/29 change the active address and are saved in NVS once programming has been quiet for 2 s.
 
 ## 6. Protocol (phase 2)
 `<s>` (version, power, every `<H>`), `<1>`/`<0>`/`<1 MAIN|PROG|JOIN>`, `<t cab speed dir>`, `<t cab>`,
-`<F cab fn 0|1>`, `<!>`, `<T id 0|1>`, `<JT>`, `<JR>`, `<JI>`, `<JG>`, `<W cv value>`, `<R cv>`,
+`<F cab fn 0|1>`, `<!>`, `<T id 0|1>`, `<JT>`, `<JR>`, `<JI>`, `<JG>`, `<W cv value>`, `<R cv>`, `<V ...>`, `<B ...>`,
 `<W addr>`; broadcasts `<l>`, `<p>`, `<H>` to every client. Same parser on TCP and USB. Wi-Fi settings in
 NVS.
 
@@ -121,6 +141,6 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
 1. Packets + host tests, RMT waveform + loopback self-test. **Done, tested on an S3.**
 2. Scheduler, protocol, TCP 2560, USB serial. **Done, tested on an S3** (desk panel, bridge + layout simulator). Wi-Fi from menuconfig (NVS later); the RMT interrupt path is IRAM-safe.
 3. MQTT; decoder node. **Done, tested** (S3 station on MQTT, classic decoder node with MCPWM-captured edges: 0 bad half-bits).
-4a. Two outputs, each MAIN / DC (PWM, a cab) / off, switched at run time; DRV8874 pins, current sense, trip, NVS. **Written, host-tested**; bench test with LEDs and a pot (the DRV8874s are 1–2 months away). (DC cab control for Steve's layout now, DCC later on the same board.)
-4b. PROG: service-mode packets on their own RMT channel, ACK detection (current, or the test-mode GPIO line).
+4a. Two outputs, each MAIN / DC (PWM, a cab) / off, switched at run time; DRV8874 pins, current sense, trip, NVS. **Bench-tested 29 Nov** with LEDs and a pot; 37 h with no reset. Real current waits for the DRV8874 (end of January). (DC cab control for Steve's layout now, DCC later on the same board.)
+4b. PROG: service-mode packets on their own RMT channel, ACK detection (current, or the test-mode GPIO line), decoder node service mode. **Written, host-tested 1 Dec** (the whole loop on a PC, ACK by pin and by current, with and without RMT buffer lag); bench test next.
 5. Turnouts and accessories, NVS roster; book chapter and an Instructable.

@@ -69,6 +69,63 @@ int main(void) {
   p.b[1] ^= 1;
   CHECK(loco_decoder_packet(&d, &p) == 0, "bad checksum ignored");
 
+  // ---- service mode ----
+  loco_decoder_t S;
+  dcc_packet_t rst, k;
+  dcc_reset(&rst);
+  loco_decoder_init(&S, 3);
+  loco_decoder_packet(&S, &rst);
+  dcc_sm_verify_byte(&k, 1, 3);
+  CHECK(loco_decoder_packet(&S, &k) == 0, "service: the first verify packet isn't answered yet");
+  CHECK(loco_decoder_packet(&S, &k) == LD_ACK, "service: the second identical one: verify CV1 == 3 -> ACK");
+  CHECK(loco_decoder_packet(&S, &k) == 0 && loco_decoder_packet(&S, &k) == 0, "service: copies 3, 4 not answered again");
+  loco_decoder_packet(&S, &rst);
+  dcc_sm_verify_byte(&k, 1, 4);
+  loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == 0, "service: verify CV1 == 4 -> no ACK");
+  loco_decoder_packet(&S, &rst);
+  dcc_sm_verify_byte(&k, 1, 3);
+  loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == LD_ACK, "service: after a reset the same verify is answered again");
+
+  loco_decoder_t S2;
+  loco_decoder_init(&S2, 3);
+  dcc_idle(&p); loco_decoder_packet(&S2, &p);
+  dcc_sm_verify_byte(&k, 1, 3);
+  loco_decoder_packet(&S2, &k);
+  CHECK(loco_decoder_packet(&S2, &k) == 0 && S2.sm_packets == 0, "service: not after an idle (it's a loco packet for 112-127)");
+
+  loco_decoder_packet(&S, &rst);
+  dcc_sm_write_byte(&k, 1, 5);
+  loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == (LD_ACK | LD_CVS) && S.address == 5 && S.cv1 == 5, "service: write CV1 = 5 -> ACK, address 5");
+  dcc_sm_bit(&k, 29, 5, 0, false);
+  loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == LD_ACK, "service: verify CV29 bit 5 == 0 -> ACK");
+  dcc_sm_bit(&k, 29, 5, 1, false);
+  loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == 0, "service: verify CV29 bit 5 == 1 -> no ACK");
+  dcc_sm_write_byte(&k, 17, 0xC4); loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k); loco_decoder_packet(&S, &k);
+  dcc_sm_write_byte(&k, 18, 0xC9); loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k); loco_decoder_packet(&S, &k);
+  CHECK(S.address == 5, "service: CV17/18 alone don't change a short-address decoder");
+  dcc_sm_bit(&k, 29, 5, 1, true);
+  loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == (LD_ACK | LD_CVS) && S.address == 1225 && S.cv29 == 0x26, "service: CV29 bit 5 set -> long address 1225");
+  dcc_speed128(&p, 1225, dcc_speed_byte(20, true, false));
+  CHECK(loco_decoder_packet(&S, &p) == LD_SPEED && S.speed == 20, "and it drives on 1225");
+  dcc_sm_verify_byte(&k, 8, 13); loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == LD_ACK, "service: CV8 == 13");
+  dcc_sm_write_byte(&k, 8, 8); loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == 0 && S.cv8 == 13, "service: CV8 is read-only");
+  dcc_sm_bit(&k, 50, 0, 0, false); loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == 0, "service: an unknown CV is never answered");
+  dcc_sm_write_byte(&k, 1, 0); loco_decoder_packet(&S, &rst); loco_decoder_packet(&S, &k);
+  CHECK(loco_decoder_packet(&S, &k) == 0 && S.cv1 == 5, "service: CV1 = 0 refused");
+
+  loco_decoder_t Lg;
+  loco_decoder_init(&Lg, 1225);
+  CHECK(Lg.cv17 == 0xC4 && Lg.cv18 == 0xC9 && (Lg.cv29 & 0x20), "a long-address decoder starts with CV17/18/29 set");
+
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails ? 1 : 0;
 }
