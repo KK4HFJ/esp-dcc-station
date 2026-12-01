@@ -10,7 +10,7 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) written.**
+**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) bench-tested.**
 It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
 the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
 drives a decoder node. No track power control yet.
@@ -20,7 +20,7 @@ drives a decoder node. No track power control yet.
 | 1 | Packets, the RMT waveform, loopback self-test | **done**: tested on an ESP32-S3, 28 Nov 2026 |
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | **done**: tested 29 Nov 2026 (results below) |
-| 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | written, host-tested; bench test (LEDs, a pot) pending |
+| 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | **bench-tested** 29 Nov 2026 with LEDs and a pot (results below); real current waits for the DRV8874s |
 | 4b | Programming track: service mode, ACK detection | |
 | 5 | Turnouts and accessories, roster in NVS | |
 
@@ -163,6 +163,19 @@ turns Wi-Fi power save off and gives MQTT connections 20 s (TLS handshakes at �
 | 8. Wrong address, signal lost | PASS: cab 1225 ignored; wire pulled → stops after 1500 ms |
 | 9. Decoder error counts | GPIO-interrupt timing gave ~0.4 % bad half-bits (latency, worse with the motor running). With edges timed by the MCPWM capture hardware: **0 bad half-bits** over ~8,200 packets with the motor turning, 0 checksum errors |
 | Signal on station loss | PASS: Last Will → signal UNKNOWN (flashing red) in 0.1 s; back to the right aspect on reconnect. The station now publishes `online` after its state sync: re-checked, the signal goes UNKNOWN → RED with no clear aspect in between |
+
+**Phase 4a on the bench (29 Nov 2026, S3, no DRV8874 yet):** LEDs on EN A (GPIO 5) and PH A (GPIO 4), a
+pot on CS A (GPIO 1), a lead on FLT A (GPIO 6).
+
+| Step | Result |
+|---|---|
+| Build, boot | PASS: clean build; `<= A DC 1>`, `<= B DC 2>`, all off at boot; loopback still PASS |
+| DC from a cab | PASS: speed 20 / 60 / 126 → duty 27 / 55 / 100 % (15 % start duty, then linear), reverse flips PH, e-stop drops EN at once; the same from the console, MQTT and the desk panel |
+| Current, trip | PASS: pot at 0.58 V → `<jI 526>`; past 2 A → `overload: 2028 mA; off, retry in 1 s`, `<jI -1>` / MQTT `SHORT`, back-off 1, 2, 4, 8, 16 s, holds once the current is back down |
+| Driver fault | PASS: FLT to GND trips it the same way; `<0 A>` clears it |
+| MAIN on output A | PASS: `<= A MAIN>`, `<1 A>`; the decoder node listening on PH A (GPIO 4) drove the stepper with 0 checksum errors |
+| NVS | PASS: the mode survives a power cycle; outputs stay off until `<1>` |
+| 30-min soak, console on UART | no reset, no panic; heap steady at ~195 K. One 14 s Wi-Fi drop when the nearest access point changed channel (reason 8), recovered by itself |
 
 ### Decoder node (phase 3)
 
