@@ -89,7 +89,12 @@ static void IRAM_ATTR on_edge(void *arg) {
 }
 
 static void signal_in_start(void) {
-  signal_in_start();
+  gpio_config_t in = {.pin_bit_mask = 1ULL << CONFIG_DECODER_DCC_IN_GPIO, .mode = GPIO_MODE_INPUT,
+                      .pull_down_en = GPIO_PULLDOWN_ENABLE, .intr_type = GPIO_INTR_ANYEDGE};
+  ESP_ERROR_CHECK(gpio_config(&in));
+  ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3));
+  last_edge = esp_timer_get_time();
+  ESP_ERROR_CHECK(gpio_isr_handler_add(CONFIG_DECODER_DCC_IN_GPIO, on_edge, NULL));
   ESP_LOGI(TAG, "edges timed in a GPIO interrupt");
 }
 #endif
