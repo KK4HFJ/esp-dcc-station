@@ -10,7 +10,7 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) bench-tested.**
+**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) and 4b (programming track) bench-tested; the fake decoder and POM are host-tested.**
 It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
 the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
 drives a decoder node. No track power control yet.
@@ -21,7 +21,8 @@ drives a decoder node. No track power control yet.
 | 2 | Scheduler, DCC-EX protocol on TCP 2560 and USB | **done**: tested on an ESP32-S3, 29 Nov 2026 |
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | **done**: tested 29 Nov 2026 (results below) |
 | 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | **bench-tested** 29 Nov 2026 with LEDs and a pot (results below); real current waits for the DRV8874s |
-| 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **written, host-tested** 1 Dec 2026 (the whole loop on a PC); bench test next |
+| 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **bench-tested** 2 Dec 2026: every step passed (results below); the current ACK waits for the DRV8874 |
+| 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **written, host-tested** 2 Dec 2026; bench test next |
 | 5 | Turnouts and accessories, roster in NVS | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -268,6 +269,25 @@ can't pause the signal.
     the speed trap read 3.650 s on four laps in a row, 32.5 scale mph, exactly what the cab was set to.
   - The first build boot-looped: a `const` payload sat in flash, which `CONFIG_RMT_ISR_IRAM_SAFE` refuses.
     Fixed (it's in RAM now, with a comment saying why).
+
+- **Phase 4b, 2 Dec 2026** (build `2c91222`; S3 station, relay1 as the decoder node; relay1's DCC-in on
+  PH B = GPIO 7, its GPIO 18 to the station's GPIO 13 as the ACK line). Over the console and TCP 2560,
+  every step passed:
+  - boot: RMT on GPIO 10 (TX 0) and 12 (TX 1), matrix signals MAIN 81 / PROG 83, loopback PASS
+    (490 packets, 0 bad);
+  - `<R 1>` → `<v 1 3>` (longest ACK 6 ms); `<R 8>` → `<v 8 13>`, `<R 7>` → `<v 7 1>`;
+  - `<W 1 5>` → `<r 1 5>`, `<R>` → `<r 5>`; JOINed, `<t 5 40 1>` drives it;
+  - `<W 1225>` → `<w 1225>`; after a reset relay1 comes back on 1225 from NVS and `<t 1225 40 1>`
+    drives it; `<W 3>` → `<w 3>`;
+  - the JMRI forms: `<R 8 1 2>` → `<r 1|2|8 13>`, `<V 8 10>` → `<v 8 13>`, `<V 29 5 1>` → `<v 29 5 0>`,
+    `<B 29 2 1>` → `<r 0|0|29 2 1>`;
+  - failures: ACK wire off → `<v 1 -1>`; JOINed → `<v 1 -1>`; a second `<R 1>` while one runs → `<X>`;
+  - no false ACK with `<D ACK LIMIT 60>` and nothing on CS: `<R 50>` → `<v 50 -1>`, peak +43 mA. (The
+    "baseline" with no H-bridge reads 84–111 mA of ADC noise. Check again with the DRV8874.)
+  - 30 of 30 `<R 1>` correct while cab 3 ran at speed 40 on MAIN; over TCP, only the asking client got
+    the replies; `<D LOOPBACK>` still PASS;
+  - no `last reset:` line after a normal reset; the RMT interrupt's longest call 51 µs (MAIN) / 35 µs
+    (PROG), longest gap 7.6–7.9 ms while programming (`<D STATS>` since boot: 91 µs / 7.7 ms MAIN).
 
 Notes:
 - **The console is on UART0**, the S3 DevKit's "UART" USB socket: logs, panics and the DCC-EX protocol.
