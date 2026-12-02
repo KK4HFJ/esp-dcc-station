@@ -1,1 +1,5 @@
 CONFIG_FREERTOS_HZ=1000
+# The capture interrupt must keep running while NVS writes the CVs to flash (2 s after a
+# service-mode or POM write). Without this the driver defers it during the write, edges that
+# arrive meanwhile overwrite each other, and the decoder logs bad half-bits.
+CONFIG_MCPWM_ISR_IRAM_SAFE=y

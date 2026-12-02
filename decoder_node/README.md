@@ -31,11 +31,14 @@ on the bench. No booster, no track: the station's output is 3.3 V logic.
 - Stops if the signal disappears for 1.5 s.
 - Prints every change (`cab 3: speed 40 forward, F0 on, F1 off`) and a packet count every 10 s.
 - **Service mode (phase 4b):** on the station's programming track it answers verify and write packets
-  for the CVs above and says
-  "yes" with a 6 ms high pulse on its ACK line (GPIO 18), as a real decoder does with its motor current.
-  A new address takes effect at once and is saved in NVS 2 s after programming stops (so the flash write
-  can't land in the middle of a sequence). The saved CVs win over menuconfig's address: `idf.py
-  erase-flash`, or `<W 3>` from the station, puts it back.
+  for the CVs above and says "yes" with a 6 ms high pulse on its ACK line (GPIO 18), as a real decoder
+  does with its motor current. A change takes effect at once, and all CVs are saved in NVS 2 s after
+  programming (service mode or POM) stops, so the flash write can't land in the middle of a sequence.
+  The saved CVs win over menuconfig's address: `idf.py erase-flash`, or `<W 8 8>` (factory reset) from
+  the station, puts it back.
+- The capture interrupt is IRAM-safe (`CONFIG_MCPWM_ISR_IRAM_SAFE`, added 2 Dec 2026), so it keeps
+  counting edges while NVS writes the CVs. An existing `sdkconfig` keeps its old setting: delete it (or
+  set it in menuconfig → Component config → ESP-Driver: MCPWM) before building.
 
 | From | To (decoder node) |
 |---|---|
