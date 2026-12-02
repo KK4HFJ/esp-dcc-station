@@ -213,6 +213,11 @@ dropped when the outbox expired them. If you built before this change, delete `s
 menuconfig → ESP-MQTT) so the new defaults apply. They also switch to 4 MB flash with a 1.5 MB app
 partition, since the app is already ~0.9 MB.
 
+Every 60 s the console also gets `stack free: mqtt_current N, mqtt_task N, …`: each task's lowest free
+stack since boot, in bytes. It was added after `mqtt_current` (then 3 KB, now 6 KB) overflowed on
+board B on 2 Dec, 35 min into a run: its path runs `station_command` → `layout_mqtt` → esp-mqtt, and an
+occasional log line from esp-mqtt on that path (newlib's `vfprintf` alone takes ~1.5 KB) pushed it over.
+
 Every 30 s the station puts its Wi-Fi signal on `layout/cs/diag` (`Wi-Fi RSSI -61 dBm, channel 6`), to
 tell a weak link from a slow broker. For weak links (the bench boards see −70 to −89 dBm) the station
 turns Wi-Fi power save off and gives MQTT connections 20 s (TLS handshakes at −84 dBm took over 10 s).

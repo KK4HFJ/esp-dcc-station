@@ -41,15 +41,27 @@ void mqtt_link_station_text(const char *text) {   // station mutex held
   if (client) lm_station_text(&lm, text);
 }
 
-// A turnout was defined or deleted (<T ...>): publish its name and settings, or clear its topics.
+// A turnout was defined or deleted (<T ...>): clear its topics now, or publish its name and
+// settings from current_task. This runs inside station_command, so asking the station again here
+// would nest a second station_command on the caller's stack: the ids wait for current_task.
+static int pending[8], npending;
+
 void mqtt_link_turnout_changed(int id, bool deleted) {   // station mutex held
   if (!client) return;
   if (deleted) { lm_turnout_deleted(&lm, id); return; }
+  for (int i = 0; i < npending; i++) if (pending[i] == id) return;
+  if (npending < (int)(sizeof pending / sizeof pending[0])) pending[npending++] = id;
+}
+
+static void publish_pending(void) {                     // station mutex held
   char cmd[24];
-  snprintf(cmd, sizeof cmd, "JT %d", id);
-  station_command(&g_station, CLIENT_MQTT, cmd);
-  snprintf(cmd, sizeof cmd, "T %d X", id);
-  station_command(&g_station, CLIENT_MQTT, cmd);
+  for (int i = 0; i < npending; i++) {
+    snprintf(cmd, sizeof cmd, "JT %d", pending[i]);
+    station_command(&g_station, CLIENT_MQTT, cmd);
+    snprintf(cmd, sizeof cmd, "T %d X", pending[i]);
+    station_command(&g_station, CLIENT_MQTT, cmd);
+  }
+  npending = 0;
 }
 
 // Everything the station knows, published again (after every (re)connect).
@@ -121,6 +133,7 @@ static void current_task(void *arg) {
     xSemaphoreTake(g_station_mutex, portMAX_DELAY);
     if (!crash_sent && g_crash[0]) lm_station_text(&lm, g_crash);   // once per boot, on cs/diag
     crash_sent = true;
+    publish_pending();
     station_command(&g_station, CLIENT_MQTT, "JI");
     // Every 30 s, the Wi-Fi link on cs/diag (to tell a weak link from a slow broker).
     if (++n % 15 == 1) {
@@ -164,5 +177,7 @@ void mqtt_link_start(void) {
   client = esp_mqtt_client_init(&cfg);
   esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, on_event, NULL);
   esp_mqtt_client_start(client);
-  xTaskCreate(current_task, "mqtt_current", 3072, NULL, 3, NULL);
+  // 6 KB: station_command -> layout_mqtt -> esp-mqtt, and a log line from esp-mqtt on that path
+  // (newlib's vfprintf takes ~1.5 KB), overflowed 3 KB on board B (2 Dec, e1bcdf8, 35 min in).
+  xTaskCreate(current_task, "mqtt_current", 6144, NULL, 3, NULL);
 }

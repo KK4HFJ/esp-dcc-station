@@ -176,6 +176,16 @@ static void heartbeat_task(void *arg) {
              g_station.tracks.t[0].on ? "on" : "off", g_station.tracks.t[0].tripped ? " TRIPPED" : "",
              g_station.tracks.t[1].on ? "on" : "off", g_station.tracks.t[1].tripped ? " TRIPPED" : "",
              (unsigned long)m.win_us, (unsigned long)p.win_us, (unsigned long)m.win_gap_us, (unsigned long)p.win_gap_us);
+    // Each task's lowest free stack since boot, in bytes (a stack overflow killed board B on 2 Dec).
+    static const char *const names[] = {"mqtt_current", "mqtt_task", "dccex_tcp", "console", "tracks", "store",
+                                        "heartbeat", "sys_evt"};
+    char stacks[200];
+    int k = 0;
+    for (size_t i = 0; i < sizeof names / sizeof names[0] && k < (int)sizeof stacks - 24; i++) {
+      TaskHandle_t h = xTaskGetHandle(names[i]);
+      if (h) k += snprintf(stacks + k, sizeof stacks - k, " %s %u", names[i], (unsigned)uxTaskGetStackHighWaterMark(h));
+    }
+    ESP_LOGI(TAG, "stack free:%s", stacks);
   }
 }
 
@@ -216,7 +226,7 @@ void app_main(void) {
 
   console_start();
   mqtt_link_start();
-  xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 2, NULL);
+  xTaskCreate(heartbeat_task, "heartbeat", 4096, NULL, 2, NULL);
   store_start();
 
   vTaskDelay(pdMS_TO_TICKS(1000));

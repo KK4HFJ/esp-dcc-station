@@ -81,4 +81,4 @@ static void store_task(void *arg) {
   }
 }
 
-void store_start(void) { xTaskCreate(store_task, "store", 3072, NULL, 2, NULL); }
+void store_start(void) { xTaskCreate(store_task, "store", 4096, NULL, 2, NULL); }
