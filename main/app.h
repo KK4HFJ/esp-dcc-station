@@ -10,7 +10,8 @@
 #define CLIENT_MQTT (MAX_TCP_CLIENTS + 1)
 
 extern station_t g_station;
-extern SemaphoreHandle_t g_station_mutex;    // held while a command runs, and while it answers
+extern SemaphoreHandle_t g_station_mutex;
+extern char g_crash[256];                    // "<* last reset: ... *>" after a crash, else ""    // held while a command runs, and while it answers
 
 // Feed bytes from a client to the station (takes the mutex).
 void app_feed(station_parser_t *p, int client, const char *data, int len);

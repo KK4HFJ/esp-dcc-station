@@ -10,6 +10,8 @@
 #include "soc/soc_caps.h"
 #include "esp_log.h"
 #include "esp_attr.h"
+#include "esp_cpu.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -20,6 +22,17 @@ static const char *TAG = "dcc_rmt";
 static rmt_channel_handle_t tx_chan[DCC_RMT_MAX_TX];
 static rmt_encoder_handle_t tx_enc[DCC_RMT_MAX_TX];
 static int tx_count;
+
+// Per channel: the stream, and how the encoder interrupt is doing (CPU cycles). A normal gap
+// between calls is half the RMT buffer (~5-10 ms); a much longer one means the interrupt
+// itself was held off, and the track signal would have repeated stale symbols.
+typedef struct {
+  dcc_stream_t *stream;
+  uint32_t last, calls;
+  uint32_t max_cyc, max_gap;          // since boot
+  uint32_t win_cyc, win_gap;          // since the last dcc_rmt_isr_stats(.., reset_window)
+} tx_ctx_t;
+static tx_ctx_t tx_ctx[DCC_RMT_MAX_TX];
 // The transmission's "data" (the encoder ignores it). Must be in RAM, not const: with
 // CONFIG_RMT_ISR_IRAM_SAFE, rmt_transmit() refuses a payload in flash.
 static uint8_t dummy = 0;
@@ -29,7 +42,15 @@ static uint8_t dummy = 0;
 static size_t IRAM_ATTR encode_cb(const void *data, size_t data_size, size_t symbols_written,
                         size_t symbols_free, rmt_symbol_word_t *symbols, bool *done, void *arg) {
   (void)data; (void)data_size; (void)symbols_written;
-  dcc_stream_t *s = arg;
+  tx_ctx_t *c = arg;
+  dcc_stream_t *s = c->stream;
+  uint32_t t0 = (uint32_t)esp_cpu_get_cycle_count();
+  if (c->calls++) {
+    uint32_t gap = t0 - c->last;
+    if (gap > c->max_gap) c->max_gap = gap;
+    if (gap > c->win_gap) c->win_gap = gap;
+  }
+  c->last = t0;
   for (size_t i = 0; i < symbols_free; i++) {
     uint16_t half = dcc_stream_next_bit(s) ? DCC_ONE_HALF_US : DCC_ZERO_HALF_US;
     symbols[i].level0 = 1;
@@ -38,12 +59,16 @@ static size_t IRAM_ATTR encode_cb(const void *data, size_t data_size, size_t sym
     symbols[i].duration1 = half;
   }
   *done = false;
+  uint32_t cyc = (uint32_t)esp_cpu_get_cycle_count() - t0;
+  if (cyc > c->max_cyc) c->max_cyc = cyc;
+  if (cyc > c->win_cyc) c->win_cyc = cyc;
   return symbols_free;
 }
 
 esp_err_t dcc_rmt_start(int gpio, dcc_stream_t *stream, int mem_symbols) {
   if (tx_count >= DCC_RMT_MAX_TX) return ESP_ERR_NO_MEM;
   int k = tx_count;
+  tx_ctx[k].stream = stream;
   rmt_tx_channel_config_t cfg = {
       .gpio_num = gpio,
       .clk_src = RMT_CLK_SRC_DEFAULT,
@@ -55,7 +80,7 @@ esp_err_t dcc_rmt_start(int gpio, dcc_stream_t *stream, int mem_symbols) {
   if (err != ESP_OK) return err;
   rmt_simple_encoder_config_t ecfg = {
       .callback = encode_cb,
-      .arg = stream,
+      .arg = &tx_ctx[k],
       .min_chunk_size = 1,
   };
   err = rmt_new_simple_encoder(&ecfg, &tx_enc[k]);
@@ -66,6 +91,19 @@ esp_err_t dcc_rmt_start(int gpio, dcc_stream_t *stream, int mem_symbols) {
   err = rmt_transmit(tx_chan[k], tx_enc[k], &dummy, sizeof dummy, &tcfg);
   if (err == ESP_OK) { tx_count++; ESP_LOGI(TAG, "DCC out on GPIO %d (TX %d, %d symbols)", gpio, k, mem_symbols); }
   return err;
+}
+
+bool dcc_rmt_isr_stats(int k, dcc_rmt_isr_stats_t *out, bool reset_window) {
+  if (k < 0 || k >= tx_count) return false;
+  tx_ctx_t *c = &tx_ctx[k];
+  uint32_t per_us = esp_rom_get_cpu_ticks_per_us();
+  out->calls = c->calls;
+  out->max_us = c->max_cyc / per_us;
+  out->max_gap_us = c->max_gap / per_us;
+  out->win_us = c->win_cyc / per_us;
+  out->win_gap_us = c->win_gap / per_us;
+  if (reset_window) c->win_cyc = c->win_gap = 0;   // a racing interrupt only loses one sample
+  return true;
 }
 
 // ---- loopback -------------------------------------------------------------------------

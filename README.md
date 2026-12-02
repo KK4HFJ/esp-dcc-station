@@ -60,7 +60,7 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 | `<T id 0\|1>`, `<T>`, `<T id DCC addr sub>` | broadcast `<H id 0\|1>`; list; define a turnout |
 | `<JT>` `<JT id>` `<JR>` `<JR id>` `<JG>` `<JI>` `<#>` `<c>` | as DCC-EX |
 | `<D LOOPBACK>` | self-test (below) |
-| `<D STATS>` | packets sent: commands, refresh, idle |
+| `<D STATS>` | packets sent: commands, refresh, idle; each RMT channel's encoder interrupt (calls, longest call, longest gap between calls); the last crash, if there was one |
 | `<D TRACKS>` | each output: mode, power, what it's driving, duty, mA, fault |
 | `<R>` `<R cv>` `<W addr>` `<W cv value>` `<V cv value>` `<V cv bit value>` `<B cv bit value>` | programming track (below) |
 | `<D PROG>`, `<D ACK LIMIT mA>` | programming track: ACK baseline, the last operation's longest ACK and peak; set the ACK threshold |
@@ -236,6 +236,14 @@ checks every half-bit:
 
 PASS needs every half-bit within ±3 µs and no errors. No booster or track is involved: the output is
 3.3 V logic.
+
+**Crash evidence (1 Dec 2026).** Board B had one `Interrupt wdt timeout on CPU0` after 46 h, with
+both cores idle in the backtrace and every task in a normal wait in the core dump, so it doesn't
+show what held CPU0's tick off. For next time: after any crash reset the station logs the core
+dump's summary (task, PC, cause, the first 8 backtrace addresses) and publishes it once on MQTT
+`cs/diag`; the 60 s `alive:` line ends with the RMT encoder interrupt's longest call and longest gap
+between calls in that minute (MAIN/PROG, µs). A normal gap is half the RMT buffer, about 5–10 ms;
+a much longer one means the interrupt itself was held off.
 
 The encoder, the scheduler and the decoder run from the RMT interrupt and are kept in RAM
 (`CONFIG_RMT_ISR_IRAM_SAFE` and the components' `linker.lf`), so a flash write (Wi-Fi calibration, NVS)

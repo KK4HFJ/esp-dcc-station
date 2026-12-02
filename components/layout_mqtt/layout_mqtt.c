@@ -159,7 +159,7 @@ static void message(layout_mqtt_t *lm, char *body) {
 }
 
 void lm_station_text(layout_mqtt_t *lm, const char *text) {
-  char body[160];
+  char body[256];                  // the longest: a crash summary with its backtrace
   for (const char *p = text; (p = strchr(p, '<')); ) {
     const char *e = strchr(p, '>');
     if (!e) return;

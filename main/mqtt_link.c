@@ -101,10 +101,13 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
 static void current_task(void *arg) {
   (void)arg;
   unsigned n = 0;
+  bool crash_sent = false;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(2000));
     if (!connected) continue;
     xSemaphoreTake(g_station_mutex, portMAX_DELAY);
+    if (!crash_sent && g_crash[0]) lm_station_text(&lm, g_crash);   // once per boot, on cs/diag
+    crash_sent = true;
     station_command(&g_station, CLIENT_MQTT, "JI");
     // Every 30 s, the Wi-Fi link on cs/diag (to tell a weak link from a slow broker).
     if (++n % 15 == 1) {

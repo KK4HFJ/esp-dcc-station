@@ -15,6 +15,7 @@
 // ACK detection.
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -24,6 +25,7 @@
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
+#include "esp_core_dump.h"
 #include "sdkconfig.h"
 #include "board.h"
 #include "app.h"
@@ -113,9 +115,40 @@ static bool io_diag(void *ctx, int client, const char *args) {
              (unsigned long)sched.sent, (unsigned long)sched.sent_queued,
              (unsigned long)sched.sent_refresh, (unsigned long)sched.sent_idle);
     io_reply(NULL, client, line);
+    for (int k = 0; k < 2; k++) {
+      dcc_rmt_isr_stats_t r;
+      if (!dcc_rmt_isr_stats(k, &r, false)) continue;
+      snprintf(line, sizeof line, "<* RMT %s: %lu encoder calls, longest %lu us, longest gap %lu us *>\n",
+               k ? "PROG" : "MAIN", (unsigned long)r.calls, (unsigned long)r.max_us, (unsigned long)r.max_gap_us);
+      io_reply(NULL, client, line);
+    }
+    if (g_crash[0]) { io_reply(NULL, client, g_crash); io_reply(NULL, client, "\n"); }
     return true;
   }
   return false;
+}
+
+// After a crash reset: the core dump's summary (it stays in flash for `idf.py coredump-info`),
+// on the console now and on MQTT cs/diag once connected, so a crash is seen without a PC.
+char g_crash[256];
+
+static void crash_summary(void) {
+  esp_reset_reason_t r = esp_reset_reason();
+  const char *why = r == ESP_RST_PANIC ? "panic" : r == ESP_RST_INT_WDT ? "interrupt watchdog" :
+                    r == ESP_RST_TASK_WDT ? "task watchdog" : r == ESP_RST_WDT ? "watchdog" :
+                    r == ESP_RST_BROWNOUT ? "brownout" : NULL;
+  if (!why) return;
+  int n = snprintf(g_crash, sizeof g_crash, "<* last reset: %s", why);
+  esp_core_dump_summary_t *sm = malloc(sizeof *sm);
+  if (sm && r != ESP_RST_BROWNOUT && esp_core_dump_get_summary(sm) == ESP_OK) {
+    n += snprintf(g_crash + n, sizeof g_crash - n, "; core dump: task %s, PC 0x%08lx, cause %lu, bt",
+                  sm->exc_task, (unsigned long)sm->exc_pc, (unsigned long)sm->ex_info.exc_cause);
+    for (uint32_t i = 0; i < sm->exc_bt_info.depth && i < 8 && n < (int)sizeof g_crash - 16; i++)
+      n += snprintf(g_crash + n, sizeof g_crash - n, " 0x%08lx", (unsigned long)sm->exc_bt_info.bt[i]);
+  }
+  free(sm);
+  if (n < (int)sizeof g_crash - 4) snprintf(g_crash + n, sizeof g_crash - n, " *>");
+  ESP_LOGW(TAG, "%s", g_crash);
 }
 
 // A line on the console every 60 s, so a log shows whether the station was alive (and on which
@@ -129,11 +162,15 @@ static void heartbeat_task(void *arg) {
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
       snprintf(wifi, sizeof wifi, "Wi-Fi %d dBm ch %u AP %02x:%02x:%02x:%02x:%02x:%02x", ap.rssi, ap.primary,
                ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
-    ESP_LOGI(TAG, "alive: up %lu s, heap %u free (min %u), %s, A %s%s, B %s%s",
+    dcc_rmt_isr_stats_t m = {0}, p = {0};
+    dcc_rmt_isr_stats(0, &m, true);
+    dcc_rmt_isr_stats(1, &p, true);
+    ESP_LOGI(TAG, "alive: up %lu s, heap %u free (min %u), %s, A %s%s, B %s%s, rmt isr max %lu/%lu us gap %lu/%lu us",
              (unsigned long)(esp_timer_get_time() / 1000000), (unsigned)esp_get_free_heap_size(),
              (unsigned)esp_get_minimum_free_heap_size(), wifi,
              g_station.tracks.t[0].on ? "on" : "off", g_station.tracks.t[0].tripped ? " TRIPPED" : "",
-             g_station.tracks.t[1].on ? "on" : "off", g_station.tracks.t[1].tripped ? " TRIPPED" : "");
+             g_station.tracks.t[1].on ? "on" : "off", g_station.tracks.t[1].tripped ? " TRIPPED" : "",
+             (unsigned long)m.win_us, (unsigned long)p.win_us, (unsigned long)m.win_gap_us, (unsigned long)p.win_gap_us);
   }
 }
 
@@ -144,6 +181,7 @@ void app_feed(station_parser_t *p, int client, const char *data, int len) {
 }
 
 void app_main(void) {
+  crash_summary();
   esp_err_t r = nvs_flash_init();
   if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) {
     nvs_flash_erase();
