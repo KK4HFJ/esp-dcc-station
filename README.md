@@ -10,7 +10,7 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) and 4b (programming track) bench-tested; the fake decoder and POM are host-tested.**
+**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) 4b (programming track) and 4c (fake decoder, POM) bench-tested.**
 It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
 the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
 drives a decoder node. No track power control yet.
@@ -22,7 +22,7 @@ drives a decoder node. No track power control yet.
 | 3 | MQTT; a second ESP32 as a logic-level decoder (LED + ULN2003 stepper as the "motor") | **done**: tested 29 Nov 2026 (results below) |
 | 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | **bench-tested** 29 Nov 2026 with LEDs and a pot (results below); real current waits for the DRV8874s |
 | 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **bench-tested** 2 Dec 2026: every step passed (results below); the current ACK waits for the DRV8874 |
-| 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **written, host-tested** 2 Dec 2026; bench test next |
+| 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **bench-tested** 2 Dec 2026: steps 14–17 pass (results below) |
 | 5 | Turnouts and accessories, roster in NVS | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -288,6 +288,19 @@ can't pause the signal.
     the replies; `<D LOOPBACK>` still PASS;
   - no `last reset:` line after a normal reset; the RMT interrupt's longest call 51 µs (MAIN) / 35 µs
     (PROG), longest gap 7.6–7.9 ms while programming (`<D STATS>` since boot: 91 µs / 7.7 ms MAIN).
+- **Phase 4c, 2 Dec 2026** (build `e1bcdf8` on board B and relay1): the fake decoder and POM.
+  - relay1's first boot on the new build read the old 4-byte CV save: address 3, CV29 6.
+  - `<R 3>` → `<v 3 0>`, `<W 3 20>` → `<r 3 20>`; JOINed, `<t 3 126 1>` reached full output in about
+    18.3 s (CV3 20 → 17.9 s, plus the stepper's ~0.5 s inertia); `<t 3 0 1>` stopped it at once (CV4 0).
+  - `<w 3 4 10>` (POM) → `POM: CV4 now 10`; full to stop then took about 9.7 s (9.0 s + inertia; timed
+    from 10 s stats lines).
+  - `<b 3 29 0 1>` → `POM: CV29 now 7`; `<t 3 60 1>` ran the stepper backward (output −117, −470).
+  - After a reset the CVs came back from NVS (CV3 20, CV4 10, CV29 7). `<W 8 8>` → `<r 8 -1>` (it reset,
+    so CV8 reads 13 and the verify fails, as on a real decoder); then `<R 3>` → `<v 3 0>`, `<R>` → `<r 3>`,
+    `<R 29>` → `<v 29 6>`.
+  - relay1 logged 1 checksum error and bad half-bits 4 → 13 during the run. Likely cause: the capture
+    interrupt was held off while NVS saved the CVs. Fixed in `194c6a6` (`CONFIG_MCPWM_ISR_IRAM_SAFE`); to be
+    confirmed on the bench.
 
 Notes:
 - **The console is on UART0**, the S3 DevKit's "UART" USB socket: logs, panics and the DCC-EX protocol.
