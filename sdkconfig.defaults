@@ -23,3 +23,9 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 # A task hogging a core (the idle task starved for 5 s) panics with a backtrace instead of only
 # printing a warning.
 CONFIG_ESP_TASK_WDT_PANIC=y
+
+# The default event-loop task stack (2304) left 404 bytes free on board B (2 Dec): our Wi-Fi
+# handler (net.c on_wifi) logs and calls esp_wifi on that task. 3584 gives ~1.7 KB of headroom.
+# An existing sdkconfig keeps the old value: set it in menuconfig (Component config -> ESP System
+# Settings -> Event loop task stack size) or edit CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE there.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584

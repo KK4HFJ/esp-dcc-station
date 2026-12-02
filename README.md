@@ -217,6 +217,10 @@ Every 60 s the console also gets `stack free: mqtt_current N, mqtt_task N, …`:
 stack since boot, in bytes. It was added after `mqtt_current` (then 3 KB, now 6 KB) overflowed on
 board B on 2 Dec, 35 min into a run: its path runs `station_command` → `layout_mqtt` → esp-mqtt, and an
 occasional log line from esp-mqtt on that path (newlib's `vfprintf` alone takes ~1.5 KB) pushed it over.
+Measured on `ec2a702` (2 Dec, first minute): `mqtt_current` used 3408 bytes, so even an ordinary pass
+was over the old 3 KB. The same line showed the event-loop task (`sys_evt`, IDF default 2304) with 404
+bytes free; `sdkconfig.defaults` now sets 3584 (an existing `sdkconfig` keeps the old value: change
+it in menuconfig → ESP System Settings → Event loop task stack size).
 
 Every 30 s the station puts its Wi-Fi signal on `layout/cs/diag` (`Wi-Fi RSSI -61 dBm, channel 6`), to
 tell a weak link from a slow broker. For weak links (the bench boards see −70 to −89 dBm) the station
