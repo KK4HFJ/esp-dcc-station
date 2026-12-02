@@ -298,9 +298,13 @@ can't pause the signal.
   - After a reset the CVs came back from NVS (CV3 20, CV4 10, CV29 7). `<W 8 8>` → `<r 8 -1>` (it reset,
     so CV8 reads 13 and the verify fails, as on a real decoder); then `<R 3>` → `<v 3 0>`, `<R>` → `<r 3>`,
     `<R 29>` → `<v 29 6>`.
-  - relay1 logged 1 checksum error and bad half-bits 4 → 13 during the run. Likely cause: the capture
-    interrupt was held off while NVS saved the CVs. Fixed in `194c6a6` (`CONFIG_MCPWM_ISR_IRAM_SAFE`); to be
-    confirmed on the bench.
+  - relay1 logged 1 checksum error and bad half-bits 4 → 13 during the run. The 10 s stats windows showed
+    two causes: CV saves to NVS (+1 to +5 per save, and the checksum error during a save while running),
+    and the DCC signal starting or stopping (PROG power on/off, `<0>`), which cuts a half-bit at the edge.
+  - **Fix `194c6a6`, retested 2 Dec 07:06Z:** `CONFIG_MCPWM_ISR_IRAM_SAFE=y` keeps the capture interrupt
+    running during flash writes. Five POM writes while JOINed, each save in its own window: **0 bad
+    half-bits, 0 checksum errors**. Stopping the signal (`<0>`) still adds 1, which is expected and harmless:
+    the last half-bit is cut short when the track goes dead.
 
 Notes:
 - **The console is on UART0**, the S3 DevKit's "UART" USB socket: logs, panics and the DCC-EX protocol.
