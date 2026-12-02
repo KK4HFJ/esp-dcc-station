@@ -10,7 +10,7 @@
 // "DCC-EX V-x.y.z" at the start of the <i...> reply and pick protocol features by the
 // version. This speaks the 5.x protocol, so it says so; the rest of the line says what it is.
 #define PROTOCOL_VERSION "5.6.6"
-#define STATION_VERSION  "0.4.1"
+#define STATION_VERSION  "0.4.2"
 
 static const station_roster_t default_roster[] = {
     {3, "SP 4449 GS-4", "Headlight/Bell/*Whistle/*Short whistle/Steam/Cab light"},
@@ -406,6 +406,21 @@ void station_command(station_t *st, int c, const char *body) {
       snprintf(out, sizeof out, "<# %d>\n", SCHED_MAX_LOCOS);
       reply(st, c, out);
       return;
+
+    case 'w':                                      // <w cab cv value>: POM write byte, on the main
+    case 'b': {                                    // <b cab cv bit value>: POM write bit
+      long pv[4];
+      int need = op == 'w' ? 3 : 4;
+      if (na != need) { reply(st, c, "<X>\n"); return; }
+      for (int i = 0; i < na; i++) if (!num(a[i], &pv[i])) { reply(st, c, "<X>\n"); return; }
+      dcc_packet_t k;
+      bool ok = pv[0] >= 1 && pv[0] <= 10239 && pv[1] >= 1 && pv[1] <= 1024 &&
+                (op == 'w' ? (pv[2] >= 0 && pv[2] <= 255 && dcc_pom_write_byte(&k, (uint16_t)pv[0], (uint16_t)pv[1], (uint8_t)pv[2]))
+                            : (pv[2] >= 0 && pv[2] <= 7 && (pv[3] == 0 || pv[3] == 1) &&
+                               dcc_pom_write_bit(&k, (uint16_t)pv[0], (uint16_t)pv[1], (uint8_t)pv[2], (uint8_t)pv[3])));
+      if (!ok || !sched_queue_burst(st->sched, &k, 4)) { reply(st, c, "<X>\n"); return; }
+      return;                                      // DCC-EX sends no reply: the main can't answer without RailCom
+    }
 
     case 'R': {                                    // <R>, <R cv>, <R cv n s>
       for (int i = 0; i < na && i < 4; i++) if (!num(a[i], &v[i])) { reply(st, c, "<X>\n"); return; }

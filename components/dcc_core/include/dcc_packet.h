@@ -34,6 +34,11 @@ bool dcc_sm_write_byte(dcc_packet_t *p, uint16_t cv, uint8_t value);
 bool dcc_sm_verify_byte(dcc_packet_t *p, uint16_t cv, uint8_t value);
 bool dcc_sm_bit(dcc_packet_t *p, uint16_t cv, uint8_t bit, uint8_t value, bool write);
 
+// Operations mode ("POM", programming on the main), long form, to one loco: write a CV, or one bit
+// of it. A decoder acts on the second identical copy; there's no answer without RailCom.
+bool dcc_pom_write_byte(dcc_packet_t *p, uint16_t addr, uint16_t cv, uint8_t value);
+bool dcc_pom_write_bit(dcc_packet_t *p, uint16_t addr, uint16_t cv, uint8_t bit, uint8_t value);
+
 // XOR of every byte; a valid packet (with its XOR byte) gives 0.
 uint8_t dcc_xor(const uint8_t *b, int n);
 bool dcc_packet_equal(const dcc_packet_t *a, const dcc_packet_t *b);

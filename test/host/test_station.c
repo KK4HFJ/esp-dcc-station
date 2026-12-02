@@ -148,6 +148,40 @@ int main(void) {
     CHECK(node.estop && node.speed == 0, "<!> on the station e-stops the decoder node");
   }
 
+  {                                                // POM: <w cab cv value>, <b cab cv bit value>
+    static scheduler_t s4;
+    static station_t st4;
+    scheduler_init(&s4);
+    station_io_t io4 = {cap, capb, pw, NULL, NULL, NULL};
+    station_init(&st4, &s4, &io4, "TEST");
+    loco_decoder_t dec;
+    loco_decoder_init(&dec, 3);
+    station_command(&st4, 0, "t 3 20 1");
+    outbuf[0] = 0;
+    station_command(&st4, 0, "w 3 3 25");
+    CHECK(outbuf[0] == 0, "<w 3 3 25>: no reply, as DCC-EX");
+    int pom = 0, run = 0, best = 0;
+    for (int i = 0; i < 12; i++) {
+      dcc_packet_t p = next(&s4);
+      bool is_pom = p.len == 5 && p.b[0] == 3 && (p.b[1] & 0xF0) == 0xE0;
+      if (is_pom) { pom++; run++; if (run > best) best = run; } else run = 0;
+      loco_decoder_packet(&dec, &p);
+    }
+    CHECK(pom == 4 && best == 4, "four POM copies, back to back");
+    CHECK(dec.cv[3] == 25 && dec.pom_writes == 1, "the fake decoder wrote CV3 = 25, once");
+    station_command(&st4, 0, "b 3 29 0 1");
+    for (int i = 0; i < 12; i++) { dcc_packet_t p = next(&s4); loco_decoder_packet(&dec, &p); }
+    CHECK(dec.cv[29] == 0x07, "<b 3 29 0 1>: CV29 bit 0 set");
+    outbuf[0] = 0;
+    station_command(&st4, 0, "w 3 3");
+    station_command(&st4, 0, "w 0 3 1");
+    station_command(&st4, 0, "w 3 1025 1");
+    station_command(&st4, 0, "w 3 3 256");
+    station_command(&st4, 0, "b 3 29 8 1");
+    station_command(&st4, 0, "b 3 29 0 2");
+    CHECK(!strcmp(outbuf, "<X>\n<X>\n<X>\n<X>\n<X>\n<X>\n"), "bad POM arguments -> <X>");
+  }
+
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails ? 1 : 0;
 }

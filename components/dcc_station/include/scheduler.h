@@ -23,6 +23,7 @@ typedef struct {
 typedef struct {
   dcc_packet_t pkt;
   uint8_t repeats;
+  bool burst;                      // repeats go out back to back (POM), not interleaved
 } sched_item_t;
 
 typedef struct {
@@ -45,6 +46,9 @@ void sched_estop_all(scheduler_t *s);              // every loco to e-stop, plus
 
 // Anything else (turnouts): send this packet `repeats` times, ahead of the refresh.
 bool sched_queue(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats);
+// The same, but all the copies go out back to back, with nothing in between: ops-mode (POM)
+// packets, which a decoder acts on only when two identical ones arrive in a row.
+bool sched_queue_burst(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats);
 
 // The dcc_stream packet source.
 bool scheduler_next(void *ctx, dcc_packet_t *out, uint8_t *preamble);

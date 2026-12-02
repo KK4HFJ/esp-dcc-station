@@ -113,3 +113,23 @@ bool dcc_sm_bit(dcc_packet_t *p, uint16_t cv, uint8_t bit, uint8_t value, bool w
   if (bit > 7 || value > 1) return false;
   return sm(p, 2, cv, (uint8_t)(0xE0 | (write ? 0x10 : 0) | (value << 3) | bit));   // 111KDBBB
 }
+
+// Operations mode (S-9.2.1 long form): address, 1110CCVV, VVVVVVVV, DDDDDDDD
+static bool pom(dcc_packet_t *p, uint16_t addr, uint8_t cc, uint16_t cv, uint8_t data) {
+  if (addr == 0 || cv < 1 || cv > 1024) return false;
+  int n = put_addr(p->b, addr);
+  if (!n) return false;
+  uint16_t a = (uint16_t)(cv - 1);
+  p->b[n] = (uint8_t)(0xE0 | (cc << 2) | (a >> 8));
+  p->b[n + 1] = (uint8_t)(a & 0xFF);
+  p->b[n + 2] = data;
+  finish(p, n + 3);
+  return true;
+}
+
+bool dcc_pom_write_byte(dcc_packet_t *p, uint16_t addr, uint16_t cv, uint8_t value) { return pom(p, addr, 3, cv, value); }
+
+bool dcc_pom_write_bit(dcc_packet_t *p, uint16_t addr, uint16_t cv, uint8_t bit, uint8_t value) {
+  if (bit > 7 || value > 1) return false;
+  return pom(p, addr, 2, cv, (uint8_t)(0xF0 | (value << 3) | bit));                // 1111DBBB: write
+}

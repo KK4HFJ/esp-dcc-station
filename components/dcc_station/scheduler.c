@@ -17,13 +17,23 @@ void scheduler_set_lock(void (*lock)(void), void (*unlock)(void)) {
 void scheduler_init(scheduler_t *s) { memset(s, 0, sizeof *s); }
 
 // ---- queue (call with the lock held) --------------------------------------------------
-static bool push(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats) {
+static bool push_item(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats, bool burst) {
   uint8_t next = (uint8_t)((s->qtail + 1) % SCHED_QUEUE);
   if (next == s->qhead) return false;               // full
   s->queue[s->qtail].pkt = *p;
   s->queue[s->qtail].repeats = repeats ? repeats : 1;
+  s->queue[s->qtail].burst = burst;
   s->qtail = next;
   return true;
+}
+
+static bool push(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats) { return push_item(s, p, repeats, false); }
+
+bool sched_queue_burst(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats) {
+  LOCK();
+  bool ok = push_item(s, p, repeats, true);
+  UNLOCK();
+  return ok;
 }
 
 bool sched_queue(scheduler_t *s, const dcc_packet_t *p, uint8_t repeats) {
@@ -125,6 +135,7 @@ bool scheduler_next(void *ctx, dcc_packet_t *out, uint8_t *preamble) {
     sched_item_t *it = &s->queue[s->qhead];
     *out = it->pkt;
     if (--it->repeats == 0) s->qhead = (uint8_t)((s->qhead + 1) % SCHED_QUEUE);
+    else if (it->burst) { /* stays at the head: the next copy goes out next */ }
     else {                                          // re-queue at the back: no back-to-back repeats
       sched_item_t again = *it;
       s->qhead = (uint8_t)((s->qhead + 1) % SCHED_QUEUE);

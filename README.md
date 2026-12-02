@@ -51,7 +51,7 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 
 | Command | Reply |
 |---|---|
-| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.1>`, the power state, `<H id state>` per turnout |
+| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.2>`, the power state, `<H id state>` per turnout |
 | `<1>` `<0>` `<1 MAIN>` `<0 PROG>` `<1 JOIN>` `<1 A>` `<0 B>` | broadcast `<p1 A>` ... `<p1 MAIN>` (MAIN includes DC outputs) |
 | `<=>` `<= A MAIN>` `<= B DC 2>` `<= A DCX 3>` `<= B NONE>` | list / set what each output does (below) |
 | `<t cab speed dir>` / `<t cab>` | broadcast / reply `<l cab 0 speedByte functions>` |
@@ -63,6 +63,7 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 | `<D STATS>` | packets sent: commands, refresh, idle; each RMT channel's encoder interrupt (calls, longest call, longest gap between calls); the last crash, if there was one |
 | `<D TRACKS>` | each output: mode, power, what it's driving, duty, mA, fault |
 | `<R>` `<R cv>` `<W addr>` `<W cv value>` `<V cv value>` `<V cv bit value>` `<B cv bit value>` | programming track (below) |
+| `<w cab cv value>`, `<b cab cv bit value>` | programming on the main (POM): four copies back to back, no reply (as DCC-EX) |
 | `<D PROG>`, `<D ACK LIMIT mA>` | programming track: ACK baseline, the last operation's longest ACK and peak; set the ACK threshold |
 
 Every change is broadcast to every client, so two panels follow each other. As on a DCC-EX station,
@@ -160,7 +161,7 @@ broker's CA certificate in `main/mqtt_ca.pem`, which isn't committed), plus a lo
 | Topic | Payload |
 |---|---|
 | `layout/bridge/status` (retained, Last Will) | `online` / `offline` (the bridge's topic, so existing nodes work; change it in menuconfig) |
-| `layout/cs/info` | `DCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.0` |
+| `layout/cs/info` | `DCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.2` |
 | `layout/power/main`, `prog`, `join` | `ON` / `OFF` |
 | `layout/turnout/<id>`, `.../name` | `C` / `T`, the description |
 | `layout/loco/<cab>` | `{"speed": 40, "dir": "F", "estop": false, "functions": 1}` |
@@ -328,6 +329,12 @@ python3 compare_with_bridge.py path/to/dccex-panelworks/mqtt/dccex_mqtt_bridge.p
   bit), `<B>`, a CV the decoder hasn't got, a read-only CV, no decoder at all, `<X>` while busy, the
   output already on or switched off part way, JOINed, no PROG output, PROG on output A, bad arguments,
   `<D PROG>`.
+- `test_loco_decoder` (fake decoder, 2 Dec): CV defaults, the speed curve (Vstart/Vmid/Vhigh and the
+  CV67–94 table), momentum timing (CV3 = 10 → stop to full in 8.93 s, CV4 = 5 → full to stop in 4.45 s;
+  NMRA gives 8.96 and 4.48), a reversal going through zero, e-stop, CV29 bit 0, consist (CV19), POM (on the
+  second copy only, once, broken by another packet to the same loco, long addresses), the CV8 reset.
+  `test_station` sends `<w>`/`<b>` through the scheduler into the fake decoder and checks the four
+  copies go out back to back.
 - `compare_with_bridge.py`: the MQTT mapping against dccex_mqtt_bridge.py (see MQTT above).
 - `compare_with_sim.py`: sends 46 commands (good and bad) to
   [dccex_sim.py](https://github.com/KK4HFJ/dccex-panelworks) and to this station, and checks every reply

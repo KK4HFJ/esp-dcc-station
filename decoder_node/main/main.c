@@ -119,7 +119,8 @@ static int phase;
 static bool coils_on;
 
 #define TICK_US 1000                     // the motor runs on a 1 kHz timer
-#define ACCEL 1500.0f                    // half-steps/s per second: "momentum"
+#define ACCEL 1500.0f                    // half-steps/s per second: the stepper's own inertia, so it
+                                         // doesn't stall (~0.5 s to full). Momentum is CV3/CV4.
 
 static void coils(uint8_t bits) {
   for (int i = 0; i < 4; i++) gpio_set_level(coil[i], (bits >> i) & 1);
@@ -157,35 +158,48 @@ static void ack_pulse(void) {
   esp_timer_start_once(ack_timer, CONFIG_DECODER_ACK_MS * 1000);
 }
 
+// All of CV1-256 as one blob ("cvs2"). The 1 Dec build saved only CV1/17/18/29 ("cvs"): read once.
 static void cvs_load(loco_decoder_t *d) {
-  uint8_t cv[4];                                   // 1, 17, 18, 29
+  static uint8_t cv[LD_NCV - 1];
   size_t n = sizeof cv;
   nvs_handle_t h;
   if (nvs_open("decoder", NVS_READONLY, &h) != ESP_OK) return;
-  bool ok = nvs_get_blob(h, "cvs", cv, &n) == ESP_OK && n == sizeof cv;
+  if (nvs_get_blob(h, "cvs2", cv, &n) == ESP_OK && n == sizeof cv) {
+    memcpy(&d->cv[1], cv, sizeof cv);
+    loco_decoder_apply(d);
+  } else {
+    uint8_t old[4];
+    n = sizeof old;
+    if (nvs_get_blob(h, "cvs", old, &n) == ESP_OK && n == sizeof old) {
+      loco_decoder_set_cv(d, 17, old[1]);
+      loco_decoder_set_cv(d, 18, old[2]);
+      loco_decoder_set_cv(d, 1, old[0]);
+      loco_decoder_set_cv(d, 29, old[3]);
+    }
+  }
   nvs_close(h);
-  if (!ok) return;
-  loco_decoder_set_cv(d, 17, cv[1]);
-  loco_decoder_set_cv(d, 18, cv[2]);
-  loco_decoder_set_cv(d, 1, cv[0]);
-  loco_decoder_set_cv(d, 29, cv[3]);
-  ESP_LOGI(TAG, "CVs from NVS: CV1 %u, CV17 %u, CV18 %u, CV29 %u -> address %u", cv[0], cv[1], cv[2], cv[3], d->address);
+  ESP_LOGI(TAG, "CVs from NVS: address %u, CV2 %u CV3 %u CV4 %u CV5 %u CV6 %u CV19 %u CV29 %u", d->address, d->cv[2],
+           d->cv[3], d->cv[4], d->cv[5], d->cv[6], d->cv[19], d->cv[29]);
 }
 
 static void cvs_save(const loco_decoder_t *d) {
-  uint8_t cv[4] = {d->cv1, d->cv17, d->cv18, d->cv29};
   nvs_handle_t h;
   if (nvs_open("decoder", NVS_READWRITE, &h) != ESP_OK) return;
-  nvs_set_blob(h, "cvs", cv, sizeof cv);
+  nvs_set_blob(h, "cvs2", &d->cv[1], LD_NCV - 1);
   nvs_commit(h);
   nvs_close(h);
   ESP_LOGI(TAG, "CVs saved (address %u)", d->address);
 }
 
-static void apply(const loco_decoder_t *d) {
-  float r = d->estop ? 0 : (float)d->speed * CONFIG_DECODER_MAX_RATE / 126.0f;
-  target_rate = d->forward ? r : -r;
+// The decoder's motor output (per-mille, signed; momentum and speed curve from its CVs) sets
+// the stepper's rate.
+static void motor_follow(loco_decoder_t *d, uint32_t ms) {
+  int out = loco_decoder_tick(d, ms);
+  target_rate = (float)out * CONFIG_DECODER_MAX_RATE / 1000.0f;
   if (d->estop) rate = 0;                                  // an emergency stop has no momentum
+}
+
+static void lights(const loco_decoder_t *d) {
   led(CONFIG_DECODER_F0_GPIO, d->fmap & 1);
   led(CONFIG_DECODER_F1_GPIO, (d->fmap >> 1) & 1);
 }
@@ -229,43 +243,57 @@ void app_main(void) {
 
   int64_t last_packet = esp_timer_get_time(), last_report = last_packet, last_service = 0;
   bool lost = true, cvs_dirty = false;
-  uint32_t prev_sm = 0;
+  uint32_t prev_sm = 0, prev_pom = 0;
+  int64_t last_tick = esp_timer_get_time();
   dcc_packet_t p;
   for (;;) {
-    if (xQueueReceive(packets, &p, pdMS_TO_TICKS(100)) == pdTRUE) {
+    if (xQueueReceive(packets, &p, pdMS_TO_TICKS(10)) == pdTRUE) {
       last_packet = esp_timer_get_time();
       if (lost) { ESP_LOGI(TAG, "DCC signal found"); lost = false; }
       uint16_t was = loco.address;
       int changed = loco_decoder_packet(&loco, &p);
       if (changed & LD_ACK) ack_pulse();                     // first: the station is timing it
       if (loco.sm_packets != prev_sm) { prev_sm = loco.sm_packets; last_service = esp_timer_get_time(); }
-      if (changed & (LD_ACK | LD_CVS)) {
+      if (changed & LD_ACK) {
         uint16_t cv = (uint16_t)((((p.b[0] & 3) << 8) | p.b[1]) + 1);
         const char *what = (p.b[0] & 0x0C) == 0x0C ? "write" : (p.b[0] & 0x0C) == 0x04 ? "verify" : "bit";
         printf("service: %s CV%u (%02X): ACK%s\n", what, cv, p.b[2], loco.address != was ? ", new address" : "");
-        if (loco.address != was) printf("address is now %u\n", loco.address);
       }
+      if (loco.pom_writes != prev_pom) {                     // ops mode (POM) on the main
+        prev_pom = loco.pom_writes;
+        last_service = esp_timer_get_time();
+        const uint8_t *ins = &p.b[p.len - 4];                // 1110CCVV VVVVVVVV DDDDDDDD, then XOR
+        unsigned cv = (unsigned)((((ins[0] & 3) << 8) | ins[1]) + 1);
+        printf("POM: CV%u now %d\n", cv, loco_decoder_cv(&loco, (uint16_t)cv));
+      }
+      if (loco.address != was) printf("address is now %u\n", loco.address);
       if (changed & LD_CVS) cvs_dirty = true;
+      if (changed & LD_FUNCTIONS) lights(&loco);
       if (changed & (LD_SPEED | LD_FUNCTIONS)) {
-        apply(&loco);
         printf("cab %d: speed %d %s%s, F0 %s, F1 %s\n", loco.address, loco.speed, loco.forward ? "forward" : "reverse",
                loco.estop ? " (E-STOP)" : "", loco.fmap & 1 ? "on" : "off", (loco.fmap >> 1) & 1 ? "on" : "off");
       }
     }
     int64_t now = esp_timer_get_time();
+    if (now - last_tick >= 10000) {                          // momentum, every ~10 ms
+      motor_follow(&loco, (uint32_t)((now - last_tick) / 1000));
+      last_tick = now;
+    }
     if (cvs_dirty && now - last_service > 2000000) { cvs_save(&loco); cvs_dirty = false; }
     if (!lost && now - last_packet > (int64_t)CONFIG_DECODER_SIGNAL_LOST_MS * 1000) {
       ESP_LOGW(TAG, "no DCC for %d ms: stopping", CONFIG_DECODER_SIGNAL_LOST_MS);
       lost = true;
-      target_rate = 0;
+      loco.speed = 0;                                        // stop at once
+      loco.cur = 0;
     }
     if (now - last_report > 10000000) {
       static uint32_t prev_bad;
       last_report = now;
-      printf("packets %lu (for us %lu, service %lu, ACKs %lu), bad half-bits %lu (+%lu in 10 s), checksum errors %lu, rate %.0f half-steps/s\n",
+      printf("packets %lu (for us %lu, service %lu, ACKs %lu, POM %lu), bad half-bits %lu (+%lu in 10 s), checksum errors %lu, "
+             "output %d/1000, rate %.0f half-steps/s\n",
              (unsigned long)loco.packets, (unsigned long)loco.for_us, (unsigned long)loco.sm_packets,
-             (unsigned long)loco.sm_acks, (unsigned long)dec.bad_halves,
-             (unsigned long)(dec.bad_halves - prev_bad), (unsigned long)dec.checksum_errors, rate);
+             (unsigned long)loco.sm_acks, (unsigned long)loco.pom_writes, (unsigned long)dec.bad_halves,
+             (unsigned long)(dec.bad_halves - prev_bad), (unsigned long)dec.checksum_errors, loco.out, rate);
       prev_bad = dec.bad_halves;
     }
   }
