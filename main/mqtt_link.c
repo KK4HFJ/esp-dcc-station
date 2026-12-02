@@ -41,6 +41,17 @@ void mqtt_link_station_text(const char *text) {   // station mutex held
   if (client) lm_station_text(&lm, text);
 }
 
+// A turnout was defined or deleted (<T ...>): publish its name and settings, or clear its topics.
+void mqtt_link_turnout_changed(int id, bool deleted) {   // station mutex held
+  if (!client) return;
+  if (deleted) { lm_turnout_deleted(&lm, id); return; }
+  char cmd[24];
+  snprintf(cmd, sizeof cmd, "JT %d", id);
+  station_command(&g_station, CLIENT_MQTT, cmd);
+  snprintf(cmd, sizeof cmd, "T %d X", id);
+  station_command(&g_station, CLIENT_MQTT, cmd);
+}
+
 // Everything the station knows, published again (after every (re)connect).
 static void sync_all(void) {
   char cmd[24];
@@ -48,7 +59,9 @@ static void sync_all(void) {
   lm_reset_published(&lm);
   station_command(&g_station, CLIENT_MQTT, "s");                 // <i>, power, every <H>
   for (int i = 0; i < g_station.nturnouts; i++) {
-    snprintf(cmd, sizeof cmd, "JT %d", g_station.turnouts[i].id); // names
+    snprintf(cmd, sizeof cmd, "JT %d", (int)g_station.turnouts[i].id); // names
+    station_command(&g_station, CLIENT_MQTT, cmd);
+    snprintf(cmd, sizeof cmd, "T %d X", (int)g_station.turnouts[i].id);  // servo / vpin settings
     station_command(&g_station, CLIENT_MQTT, cmd);
   }
   for (int i = 0; i < SCHED_MAX_LOCOS; i++) {

@@ -28,6 +28,9 @@ void dcc_estop_all(dcc_packet_t *p);            // broadcast emergency stop
 // Basic accessory decoder packet (turnouts). board 0-511, port 0-3, output 0/1
 // (0 = closed/diverging off, 1 = thrown), activate = coil on.
 bool dcc_accessory(dcc_packet_t *p, uint16_t board, uint8_t port, uint8_t output, bool activate);
+// The other way: true if p is a basic accessory packet, with its fields. The linear address
+// DCC-EX and JMRI show is (board - 1) * 4 + port + 1.
+bool dcc_accessory_parse(const dcc_packet_t *p, uint16_t *board, uint8_t *port, uint8_t *output, bool *activate);
 
 // Service mode (programming track), direct mode. cv is 1-1024.
 bool dcc_sm_write_byte(dcc_packet_t *p, uint16_t cv, uint8_t value);

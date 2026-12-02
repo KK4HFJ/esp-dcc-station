@@ -72,7 +72,7 @@ int main(void) {
   static scheduler_t s2;
   static station_t st;
   scheduler_init(&s2);
-  station_io_t io = {cap, capb, pw, NULL, NULL, NULL};
+  station_io_t io = {cap, capb, pw, NULL, NULL, NULL, NULL};
   station_init(&st, &s2, &io, "TEST");
   outbuf[0] = 0;
   station_command(&st, 1, "T 2 1");
@@ -111,7 +111,7 @@ int main(void) {
     static scheduler_t s3;
     static station_t st3;
     scheduler_init(&s3);
-    station_io_t io3 = {cap, capb, pw, NULL, NULL, NULL};
+    station_io_t io3 = {cap, capb, pw, NULL, NULL, NULL, NULL};
     station_init(&st3, &s3, &io3, "TEST");
     station_command(&st3, 1, "t 3 40 1");
     station_command(&st3, 1, "F 3 0 1");
@@ -152,7 +152,7 @@ int main(void) {
     static scheduler_t s4;
     static station_t st4;
     scheduler_init(&s4);
-    station_io_t io4 = {cap, capb, pw, NULL, NULL, NULL};
+    station_io_t io4 = {cap, capb, pw, NULL, NULL, NULL, NULL};
     station_init(&st4, &s4, &io4, "TEST");
     loco_decoder_t dec;
     loco_decoder_init(&dec, 3);

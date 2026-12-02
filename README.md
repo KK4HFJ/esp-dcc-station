@@ -23,7 +23,9 @@ drives a decoder node. No track power control yet.
 | 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | **bench-tested** 29 Nov 2026 with LEDs and a pot (results below); real current waits for the DRV8874s |
 | 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **bench-tested** 2 Dec 2026: every step passed (results below); the current ACK waits for the DRV8874 |
 | 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **bench-tested** 2 Dec 2026: steps 14–17 pass (results below) |
-| 5 | Turnouts and accessories, roster in NVS | |
+| 5a | Turnouts (DCC, SERVO, VPIN) and accessories as DCC-EX, `<E>`/`<e>` to save them in NVS, the roster in NVS; the fake decoder answers accessory packets | **host-tested** 2 Dec 2026; bench test next |
+| 5b | A servo node (PCA9685) for SERVO turnouts, over MQTT | |
+| 5c | The grade crossing | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -52,13 +54,17 @@ panel at it (`DCCEX_PORT=socket://<its IP>:2560`, or its COM port), or JMRI, or 
 
 | Command | Reply |
 |---|---|
-| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.2>`, the power state, `<H id state>` per turnout |
+| `<s>` | `<iDCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.5.0>`, the power state, `<H id state>` per turnout |
 | `<1>` `<0>` `<1 MAIN>` `<0 PROG>` `<1 JOIN>` `<1 A>` `<0 B>` | broadcast `<p1 A>` ... `<p1 MAIN>` (MAIN includes DC outputs) |
 | `<=>` `<= A MAIN>` `<= B DC 2>` `<= A DCX 3>` `<= B NONE>` | list / set what each output does (below) |
 | `<t cab speed dir>` / `<t cab>` | broadcast / reply `<l cab 0 speedByte functions>` |
 | `<F cab fn 0\|1>` (F0–F28) | broadcast `<l ...>` |
 | `<!>` | emergency stop, every loco |
-| `<T id 0\|1>`, `<T>`, `<T id DCC addr sub>` | broadcast `<H id 0\|1>`; list; define a turnout |
+| `<T id 0\|1\|T\|C>`, `<T>`, `<T id X>` | broadcast `<H id 0\|1>`; list (`<X>` if none); examine: `<H id DCC addr sub state>`, `<H id SERVO vpin thrown closed profile state>`, `<H id VPIN vpin state>` |
+| `<T id DCC addr sub>`, `<T id DCC linear>`, `<T id SERVO vpin closed thrown [profile]>`, `<T id VPIN vpin>`, `<T id>` | define / redefine / delete a turnout: `<O>` or `<X>` (below) |
+| `<a addr sub 0\|1 [onoff]>`, `<a linear 0\|1>` | a DCC accessory packet; no reply (as DCC-EX) |
+| `<E>`, `<e>` | save turnouts and roster to NVS: `<e turnouts 0 0>`; erase the saved turnouts: `<O>` |
+| `<D ROSTER cab "name" "F0/F1/*F2/...">`, `<D ROSTER cab>` | add or replace a roster entry; delete one (`<O>`/`<X>`); saved by `<E>` |
 | `<JT>` `<JT id>` `<JR>` `<JR id>` `<JG>` `<JI>` `<#>` `<c>` | as DCC-EX |
 | `<D LOOPBACK>` | self-test (below) |
 | `<D STATS>` | packets sent: commands, refresh, idle; each RMT channel's encoder interrupt (calls, longest call, longest gap between calls); the last crash, if there was one |
@@ -75,8 +81,31 @@ protocol features by the version. This station speaks that protocol; the rest of
 really is.
 
 The turnouts and roster start as the [demo layout](https://github.com/KK4HFJ/dccex-panelworks/tree/main/mqtt/layout_sim)'s
-(turnouts 1–5, cabs 3 and 1225). Turnouts are sent as DCC accessory packets (coil on three times, then
-off).
+(turnouts 1–5, cabs 3 and 1225) until you save your own.
+
+### Turnouts, accessories and the roster (phase 5)
+
+Turnouts are defined with DCC-EX's `<T ...>` commands, so JMRI's turnout table works unchanged:
+
+| Kind | Define | What happens on `<T id 1>` |
+|---|---|---|
+| DCC | `<T 6 DCC 26 1>` or `<T 6 DCC 102>` (linear: address (n−1)/4+1, sub (n−1)%4, as DCC-EX and JMRI) | accessory packets: coil on three times back to back, then off |
+| SERVO | `<T 10 SERVO 100 205 410 2>`: vpin, closed and thrown positions (PCA9685 counts 0–4095), profile 0 instant, 1 fast, 2 medium, 3 slow, 4 bounce (default 1) | no DCC packet: MQTT `turnout/10` = `T`; a servo node moves it (phase 5b) |
+| VPIN | `<T 11 VPIN 120>` | no DCC packet: MQTT `turnout/11` = `T`, for a node's output pin |
+
+- One extension to DCC-EX: a quoted description at the end of any definition, `<T 6 DCC 26 1 "Yard track 3">`,
+  shown by `<JT 6>` and published on `turnout/6/name`. Redefining a turnout keeps its state, and its
+  description unless a new one is given. `<T id>` deletes it (and clears its MQTT topics).
+- **Saving works as in DCC-EX:** definitions are kept only after **`<E>`** (here it saves the roster
+  too). Once saved, thrown/closed states are saved 2 s after the last change, and come back at boot.
+  **`<e>`** erases what's saved (the turnouts in use stay until a restart). With nothing saved, the
+  demo turnouts and roster are used. Saves run in a low-priority task, never during a programming-track
+  operation.
+- `<a ...>` sends an accessory packet without a turnout: `<a 25 2 1>` (address, sub, output), `<a 99 1>`
+  (linear), `<a 25 2 1 1>` (only the 'on' packet; `0`: only 'off').
+- DCC-EX has no command to edit the roster at run time (it comes from EXRAIL), so this station adds
+  **`<D ROSTER cab "name" "functions">`** (name up to 31 characters, functions up to 119, `*` for
+  momentary, as DCC-EX) and `<D ROSTER cab>` to delete. Up to 16 locos and 32 turnouts.
 
 ### Track outputs (phase 4)
 
@@ -165,6 +194,8 @@ broker's CA certificate in `main/mqtt_ca.pem`, which isn't committed), plus a lo
 | `layout/cs/info` | `DCC-EX V-5.6.6 / ESP32-S3 / esp-dcc-station G-0.4.2` |
 | `layout/power/main`, `prog`, `join` | `ON` / `OFF` |
 | `layout/turnout/<id>`, `.../name` | `C` / `T`, the description |
+| `layout/turnout/<id>/servo` | SERVO turnouts: `{"vpin":100,"closed":205,"thrown":410,"profile":2}`, for a servo node (phase 5) |
+| `layout/turnout/<id>/vpin` | VPIN turnouts: the vpin (phase 5). A deleted turnout's topics are cleared |
 | `layout/loco/<cab>` | `{"speed": 40, "dir": "F", "estop": false, "functions": 1}` |
 | `layout/loco/<cab>/f<n>` | `0` / `1` |
 | `layout/current/main`, `prog` | mA every 2 s (0 until phase 4), not retained |
@@ -333,6 +364,8 @@ cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_tracks.c -o test_tracks && ./test_tracks
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c test_loco_decoder.c -o test_loco_decoder && ./test_loco_decoder
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_prog.c -o test_prog && ./test_prog
+cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_turnouts.c -o test_turnouts && ./test_turnouts
+cc -std=c11 -Wall -Wextra $I -I../../components/layout_mqtt/include ../../components/dcc_core/*.c ../../components/dcc_station/*.c ../../components/layout_mqtt/layout_mqtt.c test_layout_mqtt.c -o test_layout_mqtt && ./test_layout_mqtt
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c station_cli.c -o station_cli
 python3 compare_with_sim.py path/to/dccex-panelworks/dccex_sim.py ./station_cli
 cc -std=c11 -Wall -Wextra -I../../components/layout_mqtt/include ../../components/layout_mqtt/layout_mqtt.c lm_cli.c -o lm_cli
@@ -372,6 +405,18 @@ python3 compare_with_bridge.py path/to/dccex-panelworks/mqtt/dccex_mqtt_bridge.p
   second copy only, once, broken by another packet to the same loco, long addresses), the CV8 reset.
   `test_station` sends `<w>`/`<b>` through the scheduler into the fake decoder and checks the four
   copies go out back to back.
+- `test_turnouts` (phase 5, 2 Dec; 70 checks): `dcc_accessory_parse()` against the encoder; every
+  `<T>` definition form (DCC, linear 1 → 1/0 and 2044 → 511/3, SERVO with and without a profile, VPIN,
+  the old forms), the examine replies, range errors; throwing (DCC: exactly on, on, on, off, even with a
+  loco being refreshed; SERVO/VPIN: no packet); redefine and delete; `<a>` in all its forms; `<E>`, `<e>`
+  and the 2 s save timing; pack → load round trips and refusing damaged or old blobs; `<D ROSTER>`; the
+  32-turnout and 16-loco limits.
+  **It found a phase 2 bug:** the scheduler spaces out a queued packet's repeats, so the 'off' packet
+  went out between the 'on's (on, off, on, on) and a turnout ended with its coil on. The 'on's now go
+  as a burst, as DCC-EX sends them.
+- `test_layout_mqtt` (phase 5): station commands through `layout_mqtt` as `mqtt_link.c` wires them:
+  a servo turnout's name, settings and state; throwing publishes only the state; a VPIN turnout; a DCC
+  one publishes no settings; deleting clears all four retained topics.
 - `compare_with_bridge.py`: the MQTT mapping against dccex_mqtt_bridge.py (see MQTT above).
 - `compare_with_sim.py`: sends 46 commands (good and bad) to
   [dccex_sim.py](https://github.com/KK4HFJ/dccex-panelworks) and to this station, and checks every reply

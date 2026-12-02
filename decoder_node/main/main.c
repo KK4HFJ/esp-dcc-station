@@ -193,6 +193,20 @@ static void cvs_save(const loco_decoder_t *d) {
 
 // The decoder's motor output (per-mille, signed; momentum and speed curve from its CVs) sets
 // the stepper's rate.
+// Accessory packets (phase 5): a fake accessory decoder too. Every change is logged (the
+// station sends 'on' x3 then 'off', so a throw logs two lines); the LED on DECODER_ACC_GPIO
+// shows one turnout, at linear address DECODER_ACC_ADDRESS: on = thrown (output 1).
+static void accessory_packet(const dcc_packet_t *p) {
+  static uint16_t lb = 0xFFFF; static uint8_t lp, lo; static bool lon;
+  uint16_t board; uint8_t port, out; bool on;
+  if (!dcc_accessory_parse(p, &board, &port, &out, &on)) return;
+  if (board == lb && port == lp && out == lo && on == lon) return;       // a repeat
+  lb = board; lp = port; lo = out; lon = on;
+  int linear = board ? (board - 1) * 4 + port + 1 : 0;
+  printf("accessory %u/%u (linear %d): output %u %s\n", board, port, linear, out, on ? "on" : "off");
+  if (on && linear == CONFIG_DECODER_ACC_ADDRESS) led(CONFIG_DECODER_ACC_GPIO, out == 1);
+}
+
 static void motor_follow(loco_decoder_t *d, uint32_t ms) {
   int out = loco_decoder_tick(d, ms);
   target_rate = (float)out * CONFIG_DECODER_MAX_RATE / 1000.0f;
@@ -220,8 +234,8 @@ void app_main(void) {
   // outputs
   for (int i = 0; i < 4; i++) { gpio_reset_pin(coil[i]); gpio_set_direction(coil[i], GPIO_MODE_OUTPUT); }
   coils(0);
-  int leds[2] = {CONFIG_DECODER_F0_GPIO, CONFIG_DECODER_F1_GPIO};
-  for (int i = 0; i < 2; i++)
+  int leds[3] = {CONFIG_DECODER_F0_GPIO, CONFIG_DECODER_F1_GPIO, CONFIG_DECODER_ACC_GPIO};
+  for (int i = 0; i < 3; i++)
     if (leds[i] >= 0) { gpio_reset_pin(leds[i]); gpio_set_direction(leds[i], GPIO_MODE_OUTPUT); gpio_set_level(leds[i], 0); }
 
   // motor timer
@@ -267,6 +281,7 @@ void app_main(void) {
         printf("POM: CV%u now %d\n", cv, loco_decoder_cv(&loco, (uint16_t)cv));
       }
       if (loco.address != was) printf("address is now %u\n", loco.address);
+      accessory_packet(&p);
       if (changed & LD_CVS) cvs_dirty = true;
       if (changed & LD_FUNCTIONS) lights(&loco);
       if (changed & (LD_SPEED | LD_FUNCTIONS)) {

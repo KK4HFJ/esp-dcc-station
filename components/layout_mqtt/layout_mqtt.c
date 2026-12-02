@@ -28,6 +28,21 @@ static void pub(layout_mqtt_t *lm, const char *sub, const char *payload, bool re
   if (lm->publish) lm->publish(lm->ctx, topic, payload, retain);
 }
 
+void lm_turnout_deleted(layout_mqtt_t *lm, int id) {
+  static const char *const tails[] = {"", "/name", "/servo", "/vpin"};
+  char topic[40];
+  for (int i = 0; i < 4; i++) {                    // an empty retained message clears the topic
+    snprintf(topic, sizeof topic, "turnout/%d%s", id, tails[i]);
+    pub(lm, topic, "", true);
+  }
+  for (int i = 0; i < lm->nturnouts; i++) {
+    if (lm->turnouts[i].id != id) continue;
+    lm->turnouts[i] = lm->turnouts[--lm->nturnouts];
+    break;
+  }
+}
+
+
 // ---- station -> MQTT ------------------------------------------------------------------
 static void power_publish(layout_mqtt_t *lm) {
   static const char *names[3] = {"power/main", "power/prog", "power/join"};
@@ -129,7 +144,22 @@ static void message(layout_mqtt_t *lm, char *body) {
   if (body[0] == 'l') { on_loco(lm, body + 1); return; }
   if (body[0] == 'H') {
     int id, st; char extra[8];
+    unsigned vpin, thrown, closed, profile;
     if (sscanf(body + 1, "%d %d %7s", &id, &st, extra) == 2) turnout_state(lm, id, st ? 'T' : 'C');
+    else if (sscanf(body + 1, "%d SERVO %u %u %u %u %d", &id, &vpin, &thrown, &closed, &profile, &st) == 6) {
+      // <H id SERVO vpin thrown closed profile state> (the <T id X> reply): what a servo node needs
+      char topic[40], v[96];
+      snprintf(topic, sizeof topic, "turnout/%d/servo", id);
+      snprintf(v, sizeof v, "{\"vpin\":%u,\"closed\":%u,\"thrown\":%u,\"profile\":%u}", vpin, closed, thrown, profile);
+      pub(lm, topic, v, true);
+      turnout_state(lm, id, st ? 'T' : 'C');
+    } else if (sscanf(body + 1, "%d VPIN %u %d", &id, &vpin, &st) == 3) {
+      char topic[40], v[12];
+      snprintf(topic, sizeof topic, "turnout/%d/vpin", id);
+      snprintf(v, sizeof v, "%u", vpin);
+      pub(lm, topic, v, true);
+      turnout_state(lm, id, st ? 'T' : 'C');
+    }
     return;
   }
   if (!strncmp(body, "jT", 2)) {                               // <jT id C|T "desc">

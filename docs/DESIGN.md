@@ -144,3 +144,16 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
 4a. Two outputs, each MAIN / DC (PWM, a cab) / off, switched at run time; DRV8874 pins, current sense, trip, NVS. **Bench-tested 29 Nov** with LEDs and a pot; 37 h with no reset. Real current waits for the DRV8874 (end of January). (DC cab control for Steve's layout now, DCC later on the same board.)
 4b. PROG: service-mode packets on their own RMT channel, ACK detection (current, or the test-mode GPIO line), decoder node service mode. **Written, host-tested 1 Dec** (the whole loop on a PC, ACK by pin and by current, with and without RMT buffer lag); bench test next.
 5. Turnouts and accessories, NVS roster; book chapter and an Instructable.
+   - **5a: host-tested 2 Dec.** Turnouts as DCC-EX: `<T id DCC addr sub>`, `<T id DCC linear>`,
+     `<T id SERVO vpin closed thrown [profile]>`, `<T id VPIN vpin>`, `<T id>` (delete), `<T id X>`;
+     `<a ...>` accessories; `<E>` saves definitions (and the roster) to NVS (`layout` namespace: `turnouts`,
+     `states`, `roster` blobs, each a 4-byte header + the structs), `<e>` erases them; states saved 2 s
+     after the last change once saved. Our extensions: a trailing quoted description on any definition,
+     and `<D ROSTER cab "name" "functions">` / `<D ROSTER cab>` (DCC-EX has no run-time roster command).
+     SERVO/VPIN turnouts send no DCC packet: MQTT `turnout/<id>` plus retained `turnout/<id>/servo`
+     (`{"vpin","closed","thrown","profile"}`) or `/vpin` from the `<T id X>` reply. Saves run in a
+     priority-2 task outside the station mutex and wait while a programming operation is in progress.
+     Fixed on the way: accessory 'on' copies go as a burst (they were interleaved with the 'off').
+   - **5b:** servo node: classic ESP32 + PCA9685 (vpin 100–115 = board 0x40 channels 0–15, 116–131 =
+     0x41), subscribes `turnout/+` and `turnout/+/servo`, moves at the profile's speed.
+   - **5c:** grade crossing (sensors → MQTT → flashers and gates).

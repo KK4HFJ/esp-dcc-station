@@ -50,6 +50,17 @@ config DECODER_ACK_MS
     range 1 20
     default 6
 
+config DECODER_ACC_ADDRESS
+    int "Accessory (turnout) linear address the ACC LED shows (DCC-EX/JMRI numbering)"
+    range 1 2044
+    default 99
+    help
+        Linear address n = board (n-1)/4+1, port (n-1)%4. 99 is board 25, port 2.
+
+config DECODER_ACC_GPIO
+    int "ACC LED GPIO: on when that turnout is thrown, -1 = none (accessories are logged anyway)"
+    default -1
+
 config DECODER_SIGNAL_LOST_MS
     int "Stop the motor if no DCC packet arrives for this long (ms)"
     default 1500

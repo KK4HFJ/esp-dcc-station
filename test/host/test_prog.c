@@ -82,7 +82,7 @@ static int cmd(const char *c, const char *expect) {
 
 static void setup(void) {
   scheduler_init(&sched);
-  station_io_t io = {cap, capb, NULL, NULL, NULL, NULL};
+  station_io_t io = {cap, capb, NULL, NULL, NULL, NULL, NULL};
   station_init(&st, &sched, &io, "HOST");
   dcc_stream_init(&pstream, prog_next, &st.prog);
   dcc_decode_init(&dec, on_packet, NULL);

@@ -13,6 +13,9 @@
 // Programming track (phase 4b): service-mode packets come out on DCC_PROG_GPIO (a second RMT
 // channel); an output in PROG mode carries them. <R>, <W>, <V>, <B> as DCC-EX; <D PROG> shows the
 // ACK detection.
+//
+// Turnouts and accessories (phase 5): DCC-EX's <T ...> forms (DCC, SERVO, VPIN), <a ...>, and
+// <E>/<e> to save/erase them in NVS (store.c); <D ROSTER ...> edits the roster.
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -34,6 +37,7 @@
 #include "dcc_rmt.h"
 #include "scheduler.h"
 #include "tracks_hw.h"
+#include "store.h"
 
 static const char *TAG = "station";
 
@@ -79,6 +83,7 @@ static void io_power(void *ctx, bool main_on, bool prog_on) {
 }
 
 static void io_tracks_changed(void *ctx) { (void)ctx; tracks_hw_save(); }
+static void io_turnout_changed(void *ctx, int id, bool deleted) { (void)ctx; mqtt_link_turnout_changed(id, deleted); }
 
 // ---- loopback self-test ----------------------------------------------------------------
 static volatile uint32_t loop_packets;
@@ -191,11 +196,12 @@ void app_main(void) {
 
   scheduler_init(&sched);
   scheduler_set_lock(sched_lock, sched_unlock);
-  station_io_t io = {io_reply, io_broadcast, io_power, io_diag, NULL, io_tracks_changed};
+  station_io_t io = {io_reply, io_broadcast, io_power, io_diag, NULL, io_tracks_changed, io_turnout_changed};
   station_init(&g_station, &sched, &io, BOARD_NAME);
   prog_set_lock(prog_lock, prog_unlock);
   g_station.prog.ack_ma = CONFIG_STATION_ACK_MA;
   tracks_hw_load();
+  store_load();
 
   // Wi-Fi first: it writes calibration data to flash as it starts.
   net_start();
@@ -211,6 +217,7 @@ void app_main(void) {
   console_start();
   mqtt_link_start();
   xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 2, NULL);
+  store_start();
 
   vTaskDelay(pdMS_TO_TICKS(1000));
   xSemaphoreTake(g_station_mutex, portMAX_DELAY);

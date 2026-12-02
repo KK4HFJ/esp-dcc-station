@@ -29,6 +29,10 @@ on the bench. No booster, no track: the station's output is 3.3 V logic.
   prints `POM: CV3 now 25`. There's no reply: the main can't answer without RailCom.
 - F0 lights the DevKit's blue LED (GPIO 2), F1 an LED on GPIO 23.
 - Stops if the signal disappears for 1.5 s.
+- **Accessory packets (phase 5):** it's a fake accessory decoder too. Every change is printed:
+  `accessory 25/2 (linear 99): output 1 on`, then `... output 1 off` (the station sends 'on' three
+  times, then 'off'). An LED on `DECODER_ACC_GPIO` (menuconfig; -1 = none) shows one turnout, at
+  linear address `DECODER_ACC_ADDRESS` (default 99): on when thrown.
 - Prints every change (`cab 3: speed 40 forward, F0 on, F1 off`) and a packet count every 10 s.
 - **Service mode (phase 4b):** on the station's programming track it answers verify and write packets
   for the CVs above and says "yes" with a 6 ms high pulse on its ACK line (GPIO 18), as a real decoder

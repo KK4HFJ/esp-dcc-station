@@ -95,6 +95,15 @@ bool dcc_accessory(dcc_packet_t *p, uint16_t board, uint8_t port, uint8_t output
   return true;
 }
 
+bool dcc_accessory_parse(const dcc_packet_t *p, uint16_t *board, uint8_t *port, uint8_t *output, bool *activate) {
+  if (p->len != 3 || (p->b[0] & 0xC0) != 0x80 || !(p->b[1] & 0x80)) return false;
+  *board = (uint16_t)((p->b[0] & 0x3F) | ((~(p->b[1] >> 4) & 0x07) << 6));
+  *port = (uint8_t)((p->b[1] >> 1) & 3);
+  *output = (uint8_t)(p->b[1] & 1);
+  *activate = (p->b[1] & 0x08) != 0;
+  return true;
+}
+
 // Direct mode: 0111CCAA AAAAAAAA DDDDDDDD, CC = 01 verify, 11 write, 10 bit manipulation
 static bool sm(dcc_packet_t *p, uint8_t cc, uint16_t cv, uint8_t data) {
   if (cv < 1 || cv > 1024) return false;

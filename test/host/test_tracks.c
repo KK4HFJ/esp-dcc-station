@@ -35,7 +35,7 @@ int main(void) {
   static scheduler_t s;
   static station_t st;
   scheduler_init(&s);
-  station_io_t io = {cap, NULL, NULL, NULL, NULL, saved};   // replies only; broadcasts dropped
+  station_io_t io = {cap, NULL, NULL, NULL, NULL, saved, NULL};   // replies only; broadcasts dropped
   station_init(&st, &s, &io, "TEST");
 
   // ---- defaults, listing ----

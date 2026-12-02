@@ -9,6 +9,13 @@
 #include "prog.h"
 
 #define STATION_MAX_TURNOUTS 32
+#define STATION_MAX_ROSTER 16
+
+// What station_take_save() asks main to write to (or erase from) NVS.
+#define STATION_SAVE_TURNOUTS 1    // definitions (<E>)
+#define STATION_SAVE_STATES   2    // thrown/closed, 2 s after the last change, once definitions are saved
+#define STATION_SAVE_ROSTER   4    // <E>
+#define STATION_ERASE         8    // <e>: forget the saved turnouts and states
 
 typedef struct {
   // send text to one client (a TCP connection, or the USB console)
@@ -22,20 +29,31 @@ typedef struct {
   void *ctx;
   // an output's mode changed (<= ...): save it
   void (*tracks_changed)(void *ctx);
+  // a turnout was defined, redefined or deleted (for MQTT; optional)
+  void (*turnout_changed)(void *ctx, int id, bool deleted);
 } station_io_t;
 
+// DCC: the station sends accessory packets. SERVO and VPIN: no packet; the state (and, for a
+// servo, its positions) goes out on MQTT and a node moves it. DCC-EX numbers vpins from 100
+// for the first PCA9685 (16 per board).
+typedef enum { TURNOUT_DCC, TURNOUT_SERVO, TURNOUT_VPIN } turnout_type_t;
+
 typedef struct {
-  int id;
-  uint16_t addr;                   // DCC accessory board address 0-511
-  uint8_t sub;                     // port 0-3
+  int32_t id;                      // 0-32767
+  uint8_t type;                    // turnout_type_t
+  uint8_t sub;                     // DCC: port 0-3
+  uint16_t addr;                   // DCC: accessory board address 0-511
+  uint16_t vpin;                   // SERVO, VPIN
+  uint16_t closed_pos, thrown_pos; // SERVO: PCA9685 counts 0-4095
+  uint8_t profile;                 // SERVO: 0 instant, 1 fast, 2 medium, 3 slow, 4 bounce
   bool thrown;
   char desc[40];
 } station_turnout_t;
 
 typedef struct {
   uint16_t cab;
-  const char *name;
-  const char *functions;           // "Headlight/Bell/*Horn/..." (* = momentary)
+  char name[32];
+  char functions[120];             // "Headlight/Bell/*Horn/..." (* = momentary)
 } station_roster_t;
 
 typedef struct {
@@ -45,8 +63,13 @@ typedef struct {
   tracks_t tracks;
   station_turnout_t turnouts[STATION_MAX_TURNOUTS];
   int nturnouts;
-  const station_roster_t *roster;
+  station_roster_t roster[STATION_MAX_ROSTER];
   int nroster;
+  // NVS (phase 5): definitions are saved by <E>, as in DCC-EX
+  bool turnouts_stored;            // saved (or loaded); after that, state changes are saved too
+  uint8_t save_mask;               // STATION_SAVE_* / STATION_ERASE, waiting for main
+  bool save_now;
+  uint32_t save_seq, save_seen_seq, save_changed_ms;
   char board[24];                  // "ESP32-S3"
   // programming track (phase 4b)
   prog_t prog;
@@ -58,7 +81,7 @@ typedef struct {
 
 // A per-client line assembler: feed it bytes, it calls station_command() per <...>.
 typedef struct {
-  char buf[160];
+  char buf[256];
   int n;
   bool in;
 } station_parser_t;
@@ -68,3 +91,17 @@ void station_command(station_t *st, int client, const char *body);   // body wit
 void station_feed(station_t *st, station_parser_t *p, int client, const char *data, int len);
 // Every ~1 ms (with the station locked): runs the programming track and sends its answers.
 void station_poll(station_t *st, uint32_t now_ms);
+
+// ---- storage (phase 5) ------------------------------------------------------------------
+// Call every ~250 ms with the station locked. Returns the STATION_SAVE_* / STATION_ERASE
+// bits to act on now (and clears them): at once after <E> or <e>, otherwise 2 s after the
+// last change.
+uint8_t station_take_save(station_t *st, uint32_t now_ms);
+// Blobs for NVS. pack returns the length (0 if buf is too small); load returns false (and
+// changes nothing) if the blob is from another version or damaged.
+size_t station_pack_turnouts(const station_t *st, uint8_t *buf, size_t n);
+bool station_load_turnouts(station_t *st, const uint8_t *buf, size_t len);   // replaces the list
+size_t station_pack_states(const station_t *st, uint8_t *buf, size_t n);
+bool station_load_states(station_t *st, const uint8_t *buf, size_t len);     // by id; unknown ids ignored
+size_t station_pack_roster(const station_t *st, uint8_t *buf, size_t n);
+bool station_load_roster(station_t *st, const uint8_t *buf, size_t len);     // replaces the roster

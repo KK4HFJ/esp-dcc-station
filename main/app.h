@@ -24,6 +24,7 @@ void net_send_all(const char *text);
 // mqtt_link.c
 void mqtt_link_start(void);                     // after Wi-Fi; does nothing without a broker set
 void mqtt_link_station_text(const char *text);  // the station said something (mutex held)
+void mqtt_link_turnout_changed(int id, bool deleted);  // defined/redefined/deleted (mutex held)
 
 // console.c
 void console_start(void);
