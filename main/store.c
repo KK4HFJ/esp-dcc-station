@@ -43,6 +43,8 @@ void store_load(void) {                            // at boot, before anything e
     ESP_LOGI(TAG, "%d turnouts from NVS", g_station.nturnouts);
   } else if (n) {
     ESP_LOGW(TAG, "saved turnouts are from another version: ignored (send <E> to save the current ones)");
+  } else {
+    ESP_LOGI(TAG, "no saved turnouts: the %d demo turnouts (<E> saves what's defined)", g_station.nturnouts);
   }
   n = get(h, "roster", rbuf, sizeof rbuf);
   if (n && station_load_roster(&g_station, rbuf, n)) ESP_LOGI(TAG, "%d roster entries from NVS", g_station.nroster);

@@ -15,6 +15,19 @@ void lm_init(layout_mqtt_t *lm, const char *prefix, lm_publish_fn publish, void 
   for (int i = 0; i < 3; i++) lm->power[i] = lm->power_sent[i] = -1;
 }
 
+int lm_turnout_topic_id(const layout_mqtt_t *lm, const char *topic) {
+  size_t pl = strlen(lm->prefix);
+  if (strncmp(topic, lm->prefix, pl) || strncmp(topic + pl, "/turnout/", 9)) return -1;
+  const char *p = topic + pl + 9;
+  if (!*p) return -1;
+  long id = 0;
+  for (; *p; p++) {
+    if (*p < '0' || *p > '9' || id > 32767) return -1;
+    id = id * 10 + (*p - '0');
+  }
+  return id <= 32767 ? (int)id : -1;
+}
+
 void lm_reset_published(layout_mqtt_t *lm) {
   for (int i = 0; i < 3; i++) lm->power_sent[i] = -1;
   for (int i = 0; i < LM_MAX_LOCOS; i++) lm->locos[i].published = false;

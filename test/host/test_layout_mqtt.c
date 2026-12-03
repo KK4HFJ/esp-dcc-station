@@ -63,6 +63,17 @@ int main(void) {
   p = cmd("T 10 SERVO 100 205 410 2");
   CHECK(strstr(p, "layout/turnout/10=C\n") != NULL, "  and a turnout 10 defined again is published fresh");
 
+  // lm_turnout_topic_id(): which retained topics are turnout states (for the reconnect clean-up)
+  CHECK(lm_turnout_topic_id(&lm, "layout/turnout/7") == 7 && lm_turnout_topic_id(&lm, "layout/turnout/0") == 0 &&
+        lm_turnout_topic_id(&lm, "layout/turnout/32767") == 32767,
+        "turnout state topics give their id (7, 0, 32767)");
+  CHECK(lm_turnout_topic_id(&lm, "layout/turnout/7/name") < 0 && lm_turnout_topic_id(&lm, "layout/turnout/7/set") < 0 &&
+        lm_turnout_topic_id(&lm, "layout/turnout/") < 0 && lm_turnout_topic_id(&lm, "layout/turnout/x7") < 0 &&
+        lm_turnout_topic_id(&lm, "layout/turnout/32768") < 0 && lm_turnout_topic_id(&lm, "layout/turnout/99999999999") < 0 &&
+        lm_turnout_topic_id(&lm, "other/turnout/7") < 0 && lm_turnout_topic_id(&lm, "layoutx/turnout/7") < 0 &&
+        lm_turnout_topic_id(&lm, "layout/loco/7") < 0,
+        "not turnout states: /name, /set, no id, not a number, over 32767, another prefix, a loco topic");
+
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails != 0;
 }

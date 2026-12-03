@@ -40,5 +40,5 @@ void console_start(void) {
   uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
 #endif
   setvbuf(stdin, NULL, _IONBF, 0);
-  xTaskCreate(console_task, "console", 4096, NULL, 5, NULL);
+  xTaskCreate(console_task, "console", 6144, NULL, 5, NULL);   // 4 KB left 712 B free (5a bench)
 }

@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "mqtt_client.h"
 #include "esp_wifi.h"
 #include "sdkconfig.h"
@@ -64,6 +65,25 @@ static void publish_pending(void) {                     // station mutex held
   npending = 0;
 }
 
+// After every (re)connect: for 3 s, collect the turnout ids that have a retained state topic on
+// the broker (subscribed to <prefix>/turnout/+); then clear the topics of any the station doesn't
+// have. Deleting a turnout clears its topics at once, but not if MQTT was down at the time, or if
+// <e> erased the saved list and the station restarted with the demo turnouts (bench, 3 Dec).
+#define RECONCILE_MS 3000
+static int seen[64], nseen;
+static int64_t reconcile_at;                            // esp_timer µs; 0 = not collecting
+
+static void reconcile(void) {                           // station mutex held
+  for (int i = 0; i < nseen; i++) {
+    bool have = false;
+    for (int k = 0; k < g_station.nturnouts && !have; k++) have = g_station.turnouts[k].id == seen[i];
+    if (have) continue;
+    ESP_LOGI(TAG, "turnout %d is retained on the broker but not defined here: clearing its topics", seen[i]);
+    lm_turnout_deleted(&lm, seen[i]);
+  }
+  nseen = 0;
+}
+
 // Everything the station knows, published again (after every (re)connect).
 static void sync_all(void) {
   char cmd[24];
@@ -95,6 +115,12 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
         snprintf(topic, sizeof topic, "%s/%s", CONFIG_STATION_MQTT_PREFIX, lm_subscriptions[i]);
         esp_mqtt_client_subscribe(client, topic, 0);
       }
+      xSemaphoreTake(g_station_mutex, portMAX_DELAY);
+      nseen = 0;
+      reconcile_at = esp_timer_get_time() + RECONCILE_MS * 1000LL;
+      xSemaphoreGive(g_station_mutex);
+      snprintf(topic, sizeof topic, "%s/turnout/+", CONFIG_STATION_MQTT_PREFIX);
+      esp_mqtt_client_subscribe(client, topic, 0);
       sync_all();
       // "online" goes last, queued behind the sync, so a node that sees it already has fresh
       // power, turnout and loco state (not the retained state from before a restart).
@@ -109,6 +135,17 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
       if (e->total_data_len != e->data_len || e->topic_len >= (int)sizeof topic || e->data_len >= (int)sizeof payload) break;
       memcpy(topic, e->topic, e->topic_len); topic[e->topic_len] = 0;
       memcpy(payload, e->data, e->data_len); payload[e->data_len] = 0;
+      if (e->retain && payload[0]) {                    // a retained turnout state: note its id
+        int tid = lm_turnout_topic_id(&lm, topic);
+        if (tid >= 0) {
+          xSemaphoreTake(g_station_mutex, portMAX_DELAY);
+          bool dup = false;
+          for (int i = 0; i < nseen && !dup; i++) dup = seen[i] == tid;
+          if (reconcile_at && !dup && nseen < (int)(sizeof seen / sizeof seen[0])) seen[nseen++] = tid;
+          xSemaphoreGive(g_station_mutex);
+          break;
+        }
+      }
       if (lm_command(&lm, topic, payload, cmd, sizeof cmd)) {
         ESP_LOGI(TAG, "%s %s -> <%s>", topic, payload, cmd);
         xSemaphoreTake(g_station_mutex, portMAX_DELAY);
@@ -134,6 +171,13 @@ static void current_task(void *arg) {
     if (!crash_sent && g_crash[0]) lm_station_text(&lm, g_crash);   // once per boot, on cs/diag
     crash_sent = true;
     publish_pending();
+    if (reconcile_at && esp_timer_get_time() >= reconcile_at) {
+      char t[96];
+      snprintf(t, sizeof t, "%s/turnout/+", CONFIG_STATION_MQTT_PREFIX);
+      esp_mqtt_client_unsubscribe(client, t);
+      reconcile_at = 0;
+      reconcile();
+    }
     station_command(&g_station, CLIENT_MQTT, "JI");
     // Every 30 s, the Wi-Fi link on cs/diag (to tell a weak link from a slow broker).
     if (++n % 15 == 1) {

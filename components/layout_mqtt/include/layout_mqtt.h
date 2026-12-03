@@ -52,6 +52,10 @@ void lm_init(layout_mqtt_t *lm, const char *prefix, lm_publish_fn publish, void 
 void lm_reset_published(layout_mqtt_t *lm);
 // A turnout was deleted: clear its retained topics (an empty retained message) and forget it.
 void lm_turnout_deleted(layout_mqtt_t *lm, int id);
+// <prefix>/turnout/<id> (a turnout's state topic) -> id; anything else (…/name, …/set, another
+// prefix, not a number) -> -1. Used after a (re)connect to find retained topics of turnouts
+// the station no longer has (deleted while offline, or erased with <e> before a restart).
+int lm_turnout_topic_id(const layout_mqtt_t *lm, const char *topic);
 // Feed text the station sent (one or more "<...>" messages, any line breaks).
 void lm_station_text(layout_mqtt_t *lm, const char *text);
 // An MQTT message arrived. If it's a command, write the station command (without < >)

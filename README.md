@@ -10,7 +10,7 @@ it. MQTT is built in, using the same `layout/...` topics as
 Why: EX-CommandStation runs only on the classic ESP32-WROOM-32 and is built on the Arduino core.
 This runs on the S3 too, and is small enough to read. It's part of the *Connected Layout* book.
 
-**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs) 4b (programming track) and 4c (fake decoder, POM) bench-tested.**
+**Status: phases 1–3 of 5 done and tested on hardware (ESP32-S3 station, classic ESP32 decoder node); phase 4a (track outputs), 4b (programming track), 4c (fake decoder, POM) and 5a (turnouts, accessories, NVS) bench-tested.**
 It makes a clean DCC signal, answers the DCC-EX protocol on USB and Wi-Fi (the PanelWorks desk panel,
 the MQTT bridge and the layout simulator run against it) and, in phase 3, speaks MQTT itself and
 drives a decoder node. No track power control yet.
@@ -23,7 +23,7 @@ drives a decoder node. No track power control yet.
 | 4a | Two outputs, each DCC or **DC (PWM, a cab)** or off, switched at run time; one Pololu DRV8874 per output, current sense and trip | **bench-tested** 29 Nov 2026 with LEDs and a pot (results below); real current waits for the DRV8874s |
 | 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **bench-tested** 2 Dec 2026: every step passed (results below); the current ACK waits for the DRV8874 |
 | 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **bench-tested** 2 Dec 2026: steps 14–17 pass (results below) |
-| 5a | Turnouts (DCC, SERVO, VPIN) and accessories as DCC-EX, `<E>`/`<e>` to save them in NVS, the roster in NVS; the fake decoder answers accessory packets | **host-tested** 2 Dec 2026; bench test next |
+| 5a | Turnouts (DCC, SERVO, VPIN) and accessories as DCC-EX, `<E>`/`<e>` to save them in NVS, the roster in NVS; the fake decoder answers accessory packets | **bench-tested** 3 Dec 2026: steps 18–27 pass (results below) |
 | 5b | A servo node (PCA9685) for SERVO turnouts, over MQTT | |
 | 5c | The grade crossing | |
 
@@ -99,7 +99,10 @@ Turnouts are defined with DCC-EX's `<T ...>` commands, so JMRI's turnout table w
 - **Saving works as in DCC-EX:** definitions are kept only after **`<E>`** (here it saves the roster
   too). Once saved, thrown/closed states are saved 2 s after the last change, and come back at boot.
   **`<e>`** erases what's saved (the turnouts in use stay until a restart). With nothing saved, the
-  demo turnouts and roster are used. Saves run in a low-priority task, never during a programming-track
+  demo turnouts and roster are used (the boot log says which). After every MQTT (re)connect the
+  station also clears the retained topics of any turnout the broker still has but the station
+  doesn't (deleted while MQTT was down, or erased with `<e>` before a restart): it subscribes to
+  `turnout/+` for 3 s, notes the ids, and clears the strangers. Saves run in a low-priority task, never during a programming-track
   operation.
 - `<a ...>` sends an accessory packet without a turnout: `<a 25 2 1>` (address, sub, output), `<a 99 1>`
   (linear), `<a 25 2 1 1>` (only the 'on' packet; `0`: only 'off').
@@ -355,6 +358,27 @@ can't pause the signal.
     running during flash writes. Five POM writes while JOINed, each save in its own window: **0 bad
     half-bits, 0 checksum errors**. Stopping the signal (`<0>`) still adds 1, which is expected and harmless:
     the last half-bit is cut short when the track goes dead.
+
+**Phase 5a on hardware (3 Dec 2026, `e380ddc`)**, board B + relay1 as the fake decoder, MQTT watched with
+`mosquitto_sub`:
+
+| Step | Result |
+|---|---|
+| 18 Boot, nothing saved | `store: nothing saved: the demo turnouts and roster`; `<s>` → `G-0.5.0`, `<H 1 0>`…`<H 5 0>` |
+| 19 DCC turnout | `<T 7 DCC 99 "Test turnout">` → `<O>`; `<JT 7>`, `<T 7 X>` → `<H 7 DCC 25 2 0>`. Throw: `<H 7 1>`, relay1 `accessory 25/2 (linear 99): output 1 on` then `off`; close: output 0 |
+| 20 `<a 26 1 1>` | no reply; relay1 `accessory 26/1 (linear 102): output 1 on` / `off` |
+| 21 Servo turnout | `<H 10 SERVO 100 410 205 2 0>`; MQTT `turnout/10` C, `/name` Crossover, `/servo` JSON; throw → `turnout/10` T, **no DCC packet** |
+| 22 Delete | `<O>`, then `<X>`; turnout 6's four retained topics cleared |
+| 23 Roster | `<D ROSTER 4014 …>` → `<O>`; `<jR 3 1225 4014>`; `<JR 4014>` gives name and functions |
+| 24 `<E>` | `<e 7 0 0>`; `store: saved turnouts states roster (6 ms)`; RMT encoder longest call 60 µs, gap 7.0 ms (normal) |
+| 25 State save | throw, then `store: states (12 ms)` 2.07 s later |
+| 26 Reset | `7 turnouts from NVS`, `3 roster entries from NVS`; states and `turnout/10/servo` back |
+| 27 `<e>` + reset | `store: erased turnouts (17 ms)`; demo turnouts back; the roster (4014) kept |
+
+relay1: 18,621 packets, 0 checksum errors, 1 bad half-bit (when board B was reset: the known one on
+stop). Found and fixed after the run: turnouts 7 and 10 stayed retained on the broker after step 27
+(now cleared on reconnect, above), the console task had only 712 bytes of stack left after `<D ROSTER>`
+and `<E>` (now 6 KB), and the boot log didn't say the demo turnouts were in use (now it does).
 
 Notes:
 - **The console is on UART0**, the S3 DevKit's "UART" USB socket: logs, panics and the DCC-EX protocol.
