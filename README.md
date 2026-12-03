@@ -359,6 +359,13 @@ can't pause the signal.
     half-bits, 0 checksum errors**. Stopping the signal (`<0>`) still adds 1, which is expected and harmless:
     the last half-bit is cut short when the track goes dead.
 
+**Wiring two boards together (3 Dec 2026):** with the decoder node wired straight to the station's pins,
+board B crashed while idle (4 times, 6–9 min after boot). Each time the chip's timer stopped counting,
+followed by an interrupt-watchdog reset and garbled serial. A **1 kΩ resistor in series in each signal wire**
+fixed it: clean for 93 min, against 84 min clean with the node unplugged. The 1 Dec 46-hour crash had the
+same signature with the node wired to PH A, so it's likely the same cause. The node's README has the
+wiring.
+
 **Phase 5a on hardware (3 Dec 2026, `e380ddc`)**, board B + relay1 as the fake decoder, MQTT watched with
 `mosquitto_sub`:
 

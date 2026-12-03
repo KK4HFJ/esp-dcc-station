@@ -46,14 +46,22 @@ on the bench. No booster, no track: the station's output is 3.3 V logic.
 
 | From | To (decoder node) |
 |---|---|
-| station DCC out (S3 GPIO 10) | GPIO 19 |
+| station DCC out (S3 GPIO 10) | **1 kΩ** → GPIO 19 |
 | station GND | GND |
 | ULN2003 IN1–IN4 | GPIO 13, 14, 27, 33 |
 | ULN2003 + / − | 5V (VIN) / GND |
-| GPIO 18 (ACK line) | station PROG_ACK_GPIO (S3 GPIO 13) |
+| GPIO 18 (ACK line) | **1 kΩ** → station PROG_ACK_GPIO (S3 GPIO 13) |
 
 For programming, the DCC input listens to the PROG output's PH pin (S3 GPIO 7 for output B) instead of
 GPIO 10.
+
+**Put a 1 kΩ resistor in series in each signal wire between the two boards** (and keep the GND wire).
+Without them, board B (the station) crashed four times in an hour while idle, each 6–9 minutes after
+boot. Each time its timer (SYSTIMER) stopped counting: an interrupt-watchdog or task-watchdog reset,
+with garbled serial output. With relay1 unplugged it ran 84 minutes clean, and with the resistors 93
+minutes clean (3 Dec 2026). Each board drives a pin of the other. When one resets or powers up first,
+the other can push current through its input's protection diode, and that disturbed the S3's clock. 1 kΩ
+limits that current to about 3 mA, and the DCC signal and the ACK pulse pass through it unchanged.
 
 ```bash
 cd decoder_node
