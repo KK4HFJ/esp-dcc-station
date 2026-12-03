@@ -10,6 +10,17 @@ config STATION_WIFI_PASSWORD
     string "Wi-Fi password"
     default ""
 
+config STATION_WIFI_MIN_RSSI
+    int "Weakest access point to join (dBm; -127 = no limit)"
+    range -127 0
+    default -127
+    help
+        With several access points on one SSID (a mesh, or a building's network), set about -75:
+        the station then never joins a far, weak AP and keeps retrying until a strong one answers.
+        On board B (2 Dec 2026) this cut the longest outage in 14 h from minutes to 14 s. Leave it
+        at -127 with a single router: if your only AP is weaker than the limit, the station would
+        never connect.
+
 config STATION_HOSTNAME
     string "Network hostname"
     default "dcc-station"

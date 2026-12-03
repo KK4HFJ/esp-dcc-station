@@ -226,6 +226,16 @@ Every 30 s the station puts its Wi-Fi signal on `layout/cs/diag` (`Wi-Fi RSSI -6
 tell a weak link from a slow broker. For weak links (the bench boards see −70 to −89 dBm) the station
 turns Wi-Fi power save off and gives MQTT connections 20 s (TLS handshakes at −84 dBm took over 10 s).
 
+**Several access points on one SSID?** Set menuconfig → esp-dcc-station → *Weakest access point to
+join* to about −75 dBm (default −127, no limit). The station scans every channel and joins the
+strongest AP; with the limit, it also refuses a far, weak one and keeps retrying. Leave it off with a
+single router, or a station whose only AP is weaker than the limit will never connect.
+*Tested 2–3 Dec 2026, 14 h each, on a building network whose near AP moves between channels 1 and 11
+every 30–60 min:* without the limit, board B sometimes landed on a far AP (−74 to −91 dBm) and lost
+MQTT for minutes at a time; with −75, it never joined a far AP: 21 drops, the longest outage 14 s,
+200 s in total, no reboots (heap minimum 163,804 bytes, flat). A sketch on the same network, without
+the limit, had six ~5-minute outages after channel changes.
+
 **Phase 3 on hardware (29 Nov 2026):**
 
 | Step | Result |

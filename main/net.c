@@ -121,11 +121,13 @@ void net_start(void) {
   // strongest, not the first one found (the default fast scan).
   wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
   wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  // Never join an AP weaker than this (menuconfig; -127 = off): keep retrying for a strong one.
+  wc.sta.threshold.rssi = CONFIG_STATION_WIFI_MIN_RSSI;
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
   ESP_ERROR_CHECK(esp_wifi_start());
-  // The default power save (MIN_MODEM) misses beacons and frames on a weak link; the station is
-  // mains-powered, so the ~100 mA it saves doesn't matter.
+  // The default power save (MIN_MODEM) misses beacons and frames on a weak link; the station runs
+  // from a wall supply, so the ~100 mA it saves doesn't matter.
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   xTaskCreate(server_task, "dccex_tcp", 6144, NULL, 5, NULL);
 }
