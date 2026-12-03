@@ -153,8 +153,8 @@ GND fakes a driver fault. In MAIN mode the decoder node can listen on PH instead
 
 | Pin | Connect | Why |
 |---|---|---|
-| CS A (S3 GPIO 1) | the 10 k pot's wiper (pot ends to 3.3 V and GND), turned toward GND so `<jI>` reads near 0 mA | stands in for output A's current; turn it up only to test the trip (about 2.2 V = 2 A) |
-| CS B (S3 GPIO 2) | GND (a wire or 10 kΩ) | no driver on output B: the reading must be a steady 0 |
+| CS A (S3 GPIO 1) | the 10 k pot's wiper (pot ends to 3.3 V and GND), turned to its GND stop so `<JI>` answers `<jI 0 …>` | stands in for output A's current; turn it up only to test the trip (about 2.2 V = 2 A). The S3's ADC reads nothing for the first ~1/8 turn, then jumps to 85–240 mA |
+| CS B (S3 GPIO 2) | GND (a wire or 10 kΩ) | no driver on output B: the reading must be a steady 0. Tested 3 Dec: baseline 0 mA, peak +0 mA, and every programming-track read correct with `<D ACK LIMIT 60>` |
 
 When a DRV8874 arrives, its CS output replaces the pot (or the GND wire) on that pin.
 
