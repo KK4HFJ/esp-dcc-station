@@ -149,6 +149,15 @@ Wiring (per output; the classic ESP32's pins are in `main/board.h`):
 the throttle, an LED on PH shows the direction (or flickers with DCC), a 10 k pot between 3.3 V and GND
 with its wiper on CS stands in for the current (about 2.2 V = 2 A trips it), and a jumper from FLT to
 GND fakes a driver fault. In MAIN mode the decoder node can listen on PH instead of GPIO 10.
+**Bench wiring for the current-sense pins, until the DRV8874s arrive:**
+
+| Pin | Connect | Why |
+|---|---|---|
+| CS A (S3 GPIO 1) | the 10 k pot's wiper (pot ends to 3.3 V and GND), turned toward GND so `<jI>` reads near 0 mA | stands in for output A's current; turn it up only to test the trip (about 2.2 V = 2 A) |
+| CS B (S3 GPIO 2) | GND (a wire or 10 kΩ) | no driver on output B: the reading must be a steady 0 |
+
+When a DRV8874 arrives, its CS output replaces the pot (or the GND wire) on that pin.
+
 **Never leave a CS pin floating.** On an output with no driver and no pot, tie CS to GND (a 10 kΩ
 resistor or a wire). A floating ADC pin picks up hum: on 3 Dec 2026 output B's open CS read a 105–122 mA
 "baseline" with +94 to +102 mA swings lasting milliseconds, long enough to pass as programming-track
