@@ -149,6 +149,10 @@ Wiring (per output; the classic ESP32's pins are in `main/board.h`):
 the throttle, an LED on PH shows the direction (or flickers with DCC), a 10 k pot between 3.3 V and GND
 with its wiper on CS stands in for the current (about 2.2 V = 2 A trips it), and a jumper from FLT to
 GND fakes a driver fault. In MAIN mode the decoder node can listen on PH instead of GPIO 10.
+**Never leave a CS pin floating.** On an output with no driver and no pot, tie CS to GND (a 10 kΩ
+resistor or a wire). A floating ADC pin picks up hum: on 3 Dec 2026 output B's open CS read a 105–122 mA
+"baseline" with +94 to +102 mA swings lasting milliseconds, long enough to pass as programming-track
+ACKs, so CV reads came back wrong (writes and the ACK-pin-only mode, `<D ACK LIMIT 0>`, were fine).
 
 ### Programming track (phase 4b)
 
