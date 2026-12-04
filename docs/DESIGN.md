@@ -145,7 +145,7 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
 4b. PROG: service-mode packets on their own RMT channel, ACK detection (current, or the test-mode GPIO line), decoder node service mode. **Written, host-tested 1 Dec** (the whole loop on a PC, ACK by pin and by current, with and without RMT buffer lag); bench test next.
 5. Turnouts and accessories, NVS roster; book chapter and an Instructable.
    - **5a: host-tested 2 Dec.** Turnouts as DCC-EX: `<T id DCC addr sub>`, `<T id DCC linear>`,
-     `<T id SERVO vpin closed thrown [profile]>`, `<T id VPIN vpin>`, `<T id>` (delete), `<T id X>`;
+     `<T id SERVO vpin thrown closed [profile]>` (thrown first, as DCC-EX; fixed 4 Dec), `<T id VPIN vpin>`, `<T id>` (delete), `<T id X>`;
      `<a ...>` accessories; `<E>` saves definitions (and the roster) to NVS (`layout` namespace: `turnouts`,
      `states`, `roster` blobs, each a 4-byte header + the structs), `<e>` erases them; states saved 2 s
      after the last change once saved. Our extensions: a trailing quoted description on any definition,
@@ -154,6 +154,11 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
      (`{"vpin","closed","thrown","profile"}`) or `/vpin` from the `<T id X>` reply. Saves run in a
      priority-2 task outside the station mutex and wait while a programming operation is in progress.
      Fixed on the way: accessory 'on' copies go as a burst (they were interleaved with the 'off').
-   - **5b:** servo node: classic ESP32 + PCA9685 (vpin 100–115 = board 0x40 channels 0–15, 116–131 =
-     0x41), subscribes `turnout/+` and `turnout/+/servo`, moves at the profile's speed.
+   - **5b: written, host-tested 4 Dec.** `servo_node/` on a classic ESP32: subscribes `turnout/+` and
+     `turnout/+/servo`, moves each servo whose vpin is its own at the profile's speed (DCC-EX's times from
+     `IO_Servo.h`: fast 0.5 s, medium 1 s, slow 2 s end to end; a partial move takes its share; bounce is
+     our own curve). Two backends (menuconfig): straight from GPIOs with LEDC (50 Hz, 12 bits, up to 8)
+     or PCA9685 boards (vpin 100–115 = 0x40, 116–131 = 0x41). The first move after a start is instant (the
+     arm's position is unknown); pulses stop 0.5 s after a move unless the profile has DCC-EX's 0x80 bit;
+     positions clamped to 100–500 by default. Logic in `components/servo_core` (plain C, 38 host checks).
    - **5c:** grade crossing (sensors → MQTT → flashers and gates).

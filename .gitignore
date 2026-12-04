@@ -12,3 +12,7 @@ test/host/test_loco_decoder
 decoder_node/build/
 decoder_node/sdkconfig
 decoder_node/sdkconfig.old
+servo_node/build/
+servo_node/sdkconfig
+servo_node/sdkconfig.old
+servo_node/main/mqtt_ca.pem

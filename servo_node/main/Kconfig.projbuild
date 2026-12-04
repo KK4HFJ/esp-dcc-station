@@ -1,0 +1,114 @@
+menu "servo-node"
+
+config SERVO_NODE_WIFI_SSID
+    string "Wi-Fi network name (SSID)"
+    default ""
+
+config SERVO_NODE_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config SERVO_NODE_WIFI_MIN_RSSI
+    int "Weakest access point to join (dBm; -127 = no limit)"
+    range -127 0
+    default -127
+    help
+        As the station's option: about -75 with several APs on one SSID, -127 with one router.
+
+config SERVO_NODE_HOSTNAME
+    string "Hostname and MQTT client id (one per node)"
+    default "servo-node-1"
+
+config SERVO_NODE_MQTT_URI
+    string "MQTT broker URI (mqtt://host:1883 or mqtts://host:8883)"
+    default ""
+    help
+        For mqtts, put the broker's CA certificate in servo_node/main/mqtt_ca.pem (not committed).
+
+config SERVO_NODE_MQTT_USER
+    string "MQTT user"
+    default ""
+
+config SERVO_NODE_MQTT_PASSWORD
+    string "MQTT password"
+    default ""
+
+config SERVO_NODE_MQTT_PREFIX
+    string "Topic prefix (the station's)"
+    default "layout"
+
+config SERVO_NODE_MQTT_SKIP_CN_CHECK
+    bool "mqtts: don't check the broker certificate's host name"
+    default n
+
+config SERVO_NODE_FIRST_VPIN
+    int "First vpin this node drives (DCC-EX: 100 = first PCA9685, 116 = second)"
+    range 1 32767
+    default 100
+
+choice SERVO_NODE_BACKEND
+    prompt "How the servos are driven"
+    default SERVO_NODE_DIRECT
+
+config SERVO_NODE_DIRECT
+    bool "Straight from ESP32 pins (LEDC PWM, up to 8 servos)"
+    help
+        A servo's signal wire on a GPIO (through 1 kOhm). 50 Hz, 12 bits: one count is 4.88 us,
+        the same unit as a PCA9685, so the station's positions mean the same thing.
+
+config SERVO_NODE_PCA9685
+    bool "PCA9685 boards on I2C (16 servos each, up to 2)"
+
+endchoice
+
+config SERVO_NODE_GPIOS
+    string "Servo signal GPIOs, comma separated (first = first vpin)"
+    depends on SERVO_NODE_DIRECT
+    default "25"
+    help
+        Any output-capable pin. On a classic ESP32 avoid 34-39 (input only), 6-11 (flash), and
+        the strapping pins 0, 2, 5, 12, 15 (a servo pulling on them can stop the board booting).
+
+config SERVO_NODE_I2C_SDA
+    int "I2C SDA GPIO"
+    depends on SERVO_NODE_PCA9685
+    default 21
+
+config SERVO_NODE_I2C_SCL
+    int "I2C SCL GPIO"
+    depends on SERVO_NODE_PCA9685
+    default 22
+
+config SERVO_NODE_PCA_ADDRESS
+    hex "First PCA9685's I2C address (the second is this + 1)"
+    depends on SERVO_NODE_PCA9685
+    default 0x40
+
+config SERVO_NODE_PCA_BOARDS
+    int "Number of PCA9685 boards"
+    depends on SERVO_NODE_PCA9685
+    range 1 2
+    default 1
+
+config SERVO_NODE_OFF_AFTER_MS
+    int "Stop the pulses this long after a move ends, ms (0 = keep them on)"
+    range 0 60000
+    default 500
+    help
+        A servo with no pulses goes limp and stops buzzing; turnout points stay put by friction
+        or their own spring. DCC-EX does the same unless the profile has its NoPowerOff bit (0x80).
+
+config SERVO_NODE_MIN_COUNT
+    int "Lowest position allowed (counts of 4.88 us)"
+    range 0 4095
+    default 100
+    help
+        100 = 0.49 ms. Positions from the station are clamped to MIN..MAX so a typing slip can't
+        drive the servo hard into its end stop. An SG90 covers roughly 0.5-2.4 ms (102-492).
+
+config SERVO_NODE_MAX_COUNT
+    int "Highest position allowed"
+    range 0 4095
+    default 500
+
+endmenu
