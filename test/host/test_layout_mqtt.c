@@ -44,13 +44,13 @@ int main(void) {
 
   const char *p = cmd("T 10 SERVO 100 205 410 2 \"Crossover\"");
   CHECK(strstr(p, "layout/turnout/10/name=Crossover\n") != NULL, "defining a servo turnout publishes its name");
-  CHECK(strstr(p, "layout/turnout/10/servo={\"vpin\":100,\"closed\":205,\"thrown\":410,\"profile\":2}\n") != NULL,
+  CHECK(strstr(p, "layout/turnout/10/servo={\"vpin\":100,\"closed\":410,\"thrown\":205,\"profile\":2}\n") != NULL,
         "  and its settings for the servo node, retained");
   CHECK(strstr(p, "layout/turnout/10=C\n") != NULL, "  and its state");
   p = cmd("T 10 T");
   CHECK(!strcmp(p, "layout/turnout/10=T\n"), "throwing it publishes turnout/10 = T, nothing else");
   p = cmd("T 10 SERVO 100 215 400 3");
-  CHECK(strstr(p, "\"closed\":215,\"thrown\":400,\"profile\":3") && !strstr(p, "turnout/10=T"),
+  CHECK(strstr(p, "\"closed\":400,\"thrown\":215,\"profile\":3") && !strstr(p, "turnout/10=T"),
         "new positions: the settings again; the state hasn't changed, so it isn't republished");
   p = cmd("T 11 VPIN 120");
   CHECK(strstr(p, "layout/turnout/11/vpin=120\n") && strstr(p, "layout/turnout/11=C\n"), "a VPIN turnout publishes its vpin and state");

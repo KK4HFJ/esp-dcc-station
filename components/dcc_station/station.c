@@ -10,7 +10,7 @@
 // "DCC-EX V-x.y.z" at the start of the <i...> reply and pick protocol features by the
 // version. This speaks the 5.x protocol, so it says so; the rest of the line says what it is.
 #define PROTOCOL_VERSION "5.6.6"
-#define STATION_VERSION  "0.5.0"
+#define STATION_VERSION  "0.5.1"
 
 static const struct { uint16_t cab; const char *name, *functions; } default_roster[] = {
     {3, "SP 4449 GS-4", "Headlight/Bell/*Whistle/*Short whistle/Steam/Cab light"},
@@ -215,11 +215,12 @@ static bool turnout_define(station_t *st, char *a[], int na) {
     if (v[1] < 0 || v[1] > 511 || v[2] < 0 || v[2] > 3) return false;
     n.type = TURNOUT_DCC; n.addr = (uint16_t)v[1]; n.sub = (uint8_t)v[2];
   } else if ((servo && (nv == 3 || nv == 4)) || (first == 1 && nv == 3)) {
-    // <T id SERVO vpin closed thrown [profile]>, old <T id vpin closed thrown>
+    // <T id SERVO vpin thrown closed [profile]>, old <T id vpin thrown closed> (DCC-EX's order: thrown
+    // first, as in DCCEXParser.cpp parseT and ServoTurnout::create; profile optional here, default 1)
     if (v[1] < 1 || v[1] > 32767 || v[2] < 0 || v[2] > 4095 || v[3] < 0 || v[3] > 4095) return false;
     long prof = nv == 4 ? v[4] : 1;
     if (prof < 0 || prof > 4) return false;
-    n.type = TURNOUT_SERVO; n.vpin = (uint16_t)v[1]; n.closed_pos = (uint16_t)v[2]; n.thrown_pos = (uint16_t)v[3];
+    n.type = TURNOUT_SERVO; n.vpin = (uint16_t)v[1]; n.thrown_pos = (uint16_t)v[2]; n.closed_pos = (uint16_t)v[3];
     n.profile = (uint8_t)prof;
   } else if (vpin && nv == 1) {                    // <T id VPIN vpin>
     if (v[1] < 1 || v[1] > 32767) return false;

@@ -79,11 +79,11 @@ int main(void) {
 
   // ---- define: SERVO and VPIN ----
   CHECK(!strcmp(cmd("T 10 SERVO 100 205 410 2 \"Crossover\""), "<O>\n"), "<T 10 SERVO 100 205 410 2 \"Crossover\"> -> <O>");
-  CHECK(!strcmp(cmd("T 10 X"), "<H 10 SERVO 100 410 205 2 0>\n"), "  <T 10 X> -> <H 10 SERVO vpin thrown closed profile state> (DCC-EX order)");
+  CHECK(!strcmp(cmd("T 10 X"), "<H 10 SERVO 100 205 410 2 0>\n"), "  <T 10 X> -> <H 10 SERVO vpin thrown closed profile state> (DCC-EX order, as defined)");
   CHECK(!strcmp(cmd("T 11 VPIN 120"), "<O>\n") && !strcmp(cmd("T 11 X"), "<H 11 VPIN 120 0>\n"), "<T 11 VPIN 120> -> <H 11 VPIN 120 0>");
-  CHECK(!strcmp(cmd("T 12 101 200 400"), "<O>\n") && !strcmp(cmd("T 12 X"), "<H 12 SERVO 101 400 200 1 0>\n"),
-        "the old <T id vpin closed thrown> defines a servo (profile 1)");
-  CHECK(!strcmp(cmd("T 13 SERVO 100 205 410"), "<O>\n") && strstr(cmd("T 13 X"), "SERVO 100 410 205 1 0"), "SERVO with no profile: profile 1");
+  CHECK(!strcmp(cmd("T 12 101 200 400"), "<O>\n") && !strcmp(cmd("T 12 X"), "<H 12 SERVO 101 200 400 1 0>\n"),
+        "the old <T id vpin thrown closed> defines a servo (profile 1)");
+  CHECK(!strcmp(cmd("T 13 SERVO 100 205 410"), "<O>\n") && strstr(cmd("T 13 X"), "SERVO 100 205 410 1 0"), "SERVO with no profile: profile 1");
   CHECK(!strcmp(cmd("T 14 SERVO 100 205 410 5"), "<X>\n") && !strcmp(cmd("T 14 SERVO 100 205 4096"), "<X>\n") &&
         !strcmp(cmd("T 14 SERVO 0 205 410"), "<X>\n") && !strcmp(cmd("T 14 VPIN 0"), "<X>\n"),
         "profile 5, position 4096, vpin 0 -> <X>");
@@ -120,7 +120,7 @@ int main(void) {
 
   // ---- redefine and delete ----
   changes = 0;
-  CHECK(!strcmp(cmd("T 10 SERVO 101 220 400 3"), "<O>\n") && !strcmp(cmd("T 10 X"), "<H 10 SERVO 101 400 220 3 1>\n") &&
+  CHECK(!strcmp(cmd("T 10 SERVO 101 220 400 3"), "<O>\n") && !strcmp(cmd("T 10 X"), "<H 10 SERVO 101 220 400 3 1>\n") &&
         strstr(cmd("JT 10"), "\"Crossover\"") && changes == 1,
         "redefining turnout 10 keeps its state (thrown) and its description");
   CHECK(!strcmp(cmd("T 10 DCC 27 0 \"Crossover east\""), "<O>\n") && strstr(cmd("JT 10"), "\"Crossover east\""),
