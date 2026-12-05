@@ -24,7 +24,7 @@ drives a decoder node. No track power control yet.
 | 4b | Programming track: service mode on its own RMT channel, ACK from current or a test pin; decoder node answers in service mode | **bench-tested** 2 Dec 2026: every step passed (results below); the current ACK waits for the DRV8874 |
 | 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **bench-tested** 2 Dec 2026: steps 14–17 pass (results below) |
 | 5a | Turnouts (DCC, SERVO, VPIN) and accessories as DCC-EX, `<E>`/`<e>` to save them in NVS, the roster in NVS; the fake decoder answers accessory packets | **bench-tested** 3 Dec 2026: steps 18–27 pass (results below) |
-| 5b | A servo node for SERVO turnouts, over MQTT: servos straight on ESP32 pins (LEDC) or on PCA9685 boards | **written, host-tested** 4 Dec 2026 (38 checks); bench test next, with an SG90 on a second classic ESP32 |
+| 5b | A servo node for SERVO turnouts, over MQTT: servos straight on ESP32 pins (LEDC) or on PCA9685 boards | **bench-tested** 5 Dec 2026 with an SG90 on GPIO 25: steps 38–47 pass (results below); the PCA9685 path isn't run on hardware yet |
 | 5c | The grade crossing | |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -411,6 +411,30 @@ relay1: 18,621 packets, 0 checksum errors, 1 bad half-bit (when board B was rese
 stop). Found and fixed after the run: turnouts 7 and 10 stayed retained on the broker after step 27
 (now cleared on reconnect, above), the console task had only 712 bytes of stack left after `<D ROSTER>`
 and `<E>` (now 6 KB), and the boot log didn't say the demo turnouts were in use (now it does).
+
+**Phase 5b on hardware (5 Dec 2026, `80f5639`, then `f49b67b`)**: board B (station 0.5.1) on the lab AP;
+servo-node-1 on a second classic ESP32 (ESP32-D0WDQ6, CP210x), an SG90 on GPIO 25 through 1 kΩ, powered
+from the DevKit's 5V pin with a capacitor across it; `mosquitto_sub` on `layout/#`:
+
+| Step | Result |
+|---|---|
+| 38 Boot | `vpin 100: GPIO 25`; Wi-Fi ch 1; MQTT at 9.6 s; `layout/node/servo-node-1/status` = `online` |
+| 39 Define | `<T 10 SERVO 100 205 410 2 "Servo test">` → `<O>`; `<T 10 X>` → `<H 10 SERVO 100 205 410 2 0>`; node `410 -> 410 (profile 2, 0 ms)`: the first move jumps, then the servo goes limp |
+| 40 Medium | throw 410 → 205 and back, ~1.0 s each, smooth (about 1/4 turn); the node moves ~30 ms after board B's reply |
+| 41 Profiles | fast 0.48–0.51 s, slow 1.96–1.97 s, bounce 0.80–0.82 s (visible rebounds), instant |
+| 42 Reversal | `<T 10 C>` 0.57 s into a throw: `300 -> 410 (profile 2, 536 ms)`, back from the middle with no snap |
+| 43 Node reset (thrown) | broker shows `offline` (Last Will) then `online`; MQTT at 9.7 s; `205 -> 205`, no visible move |
+| 44 Delete | `<T 10>` → `turnout 10 deleted: output 0 off`; the four topics cleared |
+| 45 Another node's vpin | `<T 11 SERVO 116 …>` → `vpin 116 isn't on this node (100-100)`; `<T 11 T>` doesn't move the servo |
+| 46 Brownout | none on either board with the SG90 on the 5V pin |
+| 47 Idle 15 min | no reset; heap 170 KB, flat |
+
+Found on the bench: the servo task's lowest free stack was 1696 of 4096 bytes. The deepest path is a log
+line (`ESP_LOGI`'s vfprintf plus `esp_mqtt_client_enqueue`), not the motion math: it hit that low point
+within a minute of a restart that only logged, with no moves. `f49b67b` raised it to 6 KB: 3744 free
+after bounce, medium and fast moves. Also, the IDF 5.4 build needed `esp_driver_gpio` in the node's
+`PRIV_REQUIRES` (`80f5639`). As on the station, the first MQTT connect can fire before Wi-Fi is up and
+logs `Host is unreachable` once; it retries 5 s later.
 
 Notes:
 - **The console is on UART0**, the S3 DevKit's "UART" USB socket: logs, panics and the DCC-EX protocol.
