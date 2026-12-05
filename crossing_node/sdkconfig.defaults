@@ -1,0 +1,12 @@
+CONFIG_FREERTOS_HZ=1000
+# Wi-Fi + TLS + MQTT is ~0.9 MB: the built-in single-app table with a 1.5 MB app partition.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# As the station (2 Dec): our Wi-Fi handler logs on the event-loop task; the default 2304 left
+# 404 bytes free there.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+# A move should start within a frame or two of the station's message, not wait for esp-mqtt's
+# 1 s read timeout (see the station's sdkconfig.defaults).
+CONFIG_MQTT_USE_CUSTOM_CONFIG=y
+CONFIG_MQTT_POLL_READ_TIMEOUT_MS=20
+CONFIG_ESP_TASK_WDT_PANIC=y

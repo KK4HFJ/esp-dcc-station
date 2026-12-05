@@ -161,4 +161,12 @@ Companion firmware **dcc-decoder-node**: a logic-level DCC decoder on a second E
      or PCA9685 boards (vpin 100–115 = 0x40, 116–131 = 0x41). The first move after a start is instant (the
      arm's position is unknown); pulses stop 0.5 s after a move unless the profile has DCC-EX's 0x80 bit;
      positions clamped to 100–500 by default. Logic in `components/servo_core` (plain C, 38 host checks).
-   - **5c:** grade crossing (sensors → MQTT → flashers and gates).
+   - **5c: written, host-tested 5 Dec.** `crossing_node/` (classic ESP32) + `components/crossing_core`.
+     IR sensors between the rails (Steve's choice over block current sensing, which misses cars that draw
+     no current): A and B on the approaches, I at the road; a sensor is clear after 2 s uncovered (gaps
+     between cars); the far approach is locked out until the departing train has passed it; 60 s release
+     for a train stopped short. US rules (MUTCD Part 8, 49 CFR 234): lamps alternate at 35–65/min
+     (45), gate down no sooner than 3 s after the lamps (then 4 s travel), up before the lamps stop
+     (6 s), fail-safe down after 30 s without MQTT (Steve). MQTT `crossing/<id>/state`, `/mode`, `/set`
+     (AUTO/ON/OFF). Sensors wired or from the simulator (`sim/ir/X1a`, `X1i`, `X1b`, added to the
+     demo layout). Design notes: `claude/grade-crossing-design.md` in the Project.

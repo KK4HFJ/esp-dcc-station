@@ -25,7 +25,7 @@ drives a decoder node. No track power control yet.
 | 4c | The fake decoder (NMRA CVs with real effect, momentum, speed curves, consist) and programming on the main (POM) | **bench-tested** 2 Dec 2026: steps 14–17 pass (results below) |
 | 5a | Turnouts (DCC, SERVO, VPIN) and accessories as DCC-EX, `<E>`/`<e>` to save them in NVS, the roster in NVS; the fake decoder answers accessory packets | **bench-tested** 3 Dec 2026: steps 18–27 pass (results below) |
 | 5b | A servo node for SERVO turnouts, over MQTT: servos straight on ESP32 pins (LEDC) or on PCA9685 boards | **bench-tested** 5 Dec 2026 with an SG90 on GPIO 25: steps 38–47 pass (results below); the PCA9685 path isn't run on hardware yet |
-| 5c | The grade crossing | |
+| 5c | The grade crossing: IR sensors between the rails, alternating lamps, bell, servo gate, fail-safe down | **written, host-tested** 5 Dec 2026 (42 checks + the simulator's trains replayed); bench test next |
 
 The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -290,6 +290,14 @@ pot on CS A (GPIO 1), a lead on FLT A (GPIO 6).
 signal on one wire and acts as the loco decoder for address 3, with a ULN2003 + 28BYJ-48 stepper as the
 motor and LEDs for F0 and F1. See [decoder_node/README.md](decoder_node/README.md).
 
+### Grade crossing node (phase 5c)
+
+[`crossing_node/`](crossing_node) is a fourth firmware, for a classic ESP32: one crossing, worked by IR
+sensors between the rails (or the layout simulator's), with alternating red lamps, a bell and a servo gate,
+timed to the US rules (MUTCD Part 8): lamps 35–65 flashes a minute, gate down no sooner than 3 s after
+them, up before they stop, down if MQTT is lost for 30 s. Its logic is plain C in `components/crossing_core`.
+See [crossing_node/README.md](crossing_node/README.md), including what warning time a small layout can give.
+
 ### Servo node (phase 5b)
 
 [`servo_node/`](servo_node) is a third firmware, for a classic ESP32: it subscribes to the station's
@@ -466,6 +474,9 @@ cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c test_turnouts.c -o test_turnouts && ./test_turnouts
 cc -std=c11 -Wall -Wextra $I -I../../components/layout_mqtt/include ../../components/dcc_core/*.c ../../components/dcc_station/*.c ../../components/layout_mqtt/layout_mqtt.c test_layout_mqtt.c -o test_layout_mqtt && ./test_layout_mqtt
 cc -std=c11 -Wall -Wextra -I../../components/servo_core/include ../../components/servo_core/servo_core.c test_servo_core.c -o test_servo_core && ./test_servo_core
+cc -std=c11 -Wall -Wextra -I../../components/crossing_core/include ../../components/crossing_core/crossing_core.c test_crossing_core.c -o test_crossing_core && ./test_crossing_core
+cc -std=c11 -Wall -Wextra -I../../components/crossing_core/include ../../components/crossing_core/crossing_core.c cx_replay.c -o cx_replay
+python3 crossing_with_sim.py path/to/dccex-panelworks/mqtt/layout_sim ./cx_replay
 cc -std=c11 -Wall -Wextra $I ../../components/dcc_core/*.c ../../components/dcc_station/*.c station_cli.c -o station_cli
 python3 compare_with_sim.py path/to/dccex-panelworks/dccex_sim.py ./station_cli
 cc -std=c11 -Wall -Wextra -I../../components/layout_mqtt/include ../../components/layout_mqtt/layout_mqtt.c lm_cli.c -o lm_cli

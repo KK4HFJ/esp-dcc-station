@@ -16,3 +16,7 @@ servo_node/build/
 servo_node/sdkconfig
 servo_node/sdkconfig.old
 servo_node/main/mqtt_ca.pem
+crossing_node/build/
+crossing_node/sdkconfig
+crossing_node/sdkconfig.old
+crossing_node/main/mqtt_ca.pem

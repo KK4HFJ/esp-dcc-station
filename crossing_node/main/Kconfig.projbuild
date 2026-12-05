@@ -1,0 +1,164 @@
+menu "crossing-node"
+
+config CROSSING_WIFI_SSID
+    string "Wi-Fi network name (SSID)"
+    default ""
+
+config CROSSING_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config CROSSING_WIFI_MIN_RSSI
+    int "Weakest access point to join (dBm; -127 = no limit)"
+    range -127 0
+    default -127
+
+config CROSSING_HOSTNAME
+    string "Hostname and MQTT client id (one per node)"
+    default "crossing-x1"
+
+config CROSSING_MQTT_URI
+    string "MQTT broker URI (mqtt://host:1883 or mqtts://host:8883)"
+    default ""
+    help
+        For mqtts, put the broker's CA certificate in crossing_node/main/mqtt_ca.pem (not committed).
+
+config CROSSING_MQTT_USER
+    string "MQTT user"
+    default ""
+
+config CROSSING_MQTT_PASSWORD
+    string "MQTT password"
+    default ""
+
+config CROSSING_MQTT_PREFIX
+    string "Topic prefix (the station's)"
+    default "layout"
+
+config CROSSING_MQTT_SKIP_CN_CHECK
+    bool "mqtts: don't check the broker certificate's host name"
+    default n
+
+config CROSSING_ID
+    string "Crossing id (topics: <prefix>/crossing/<id>/...)"
+    default "X1"
+
+menu "Sensors (IR between the rails)"
+
+config CROSSING_SENSOR_A_GPIO
+    int "Sensor A (approach, side a) GPIO (-1 = from MQTT)"
+    range -1 39
+    default -1
+
+config CROSSING_SENSOR_A_NAME
+    string "Sensor A's MQTT name (<prefix>/sim/ir/<name>)"
+    default "X1a"
+
+config CROSSING_SENSOR_I_GPIO
+    int "Sensor I (island, at the road) GPIO (-1 = from MQTT)"
+    range -1 39
+    default -1
+
+config CROSSING_SENSOR_I_NAME
+    string "Sensor I's MQTT name"
+    default "X1i"
+
+config CROSSING_SENSOR_B_GPIO
+    int "Sensor B (approach, side b) GPIO (-1 = from MQTT)"
+    range -1 39
+    default -1
+
+config CROSSING_SENSOR_B_NAME
+    string "Sensor B's MQTT name"
+    default "X1b"
+
+config CROSSING_SENSOR_ACTIVE_LOW
+    bool "Wired sensors read LOW when covered (LM393 IR modules do)"
+    default y
+
+config CROSSING_CLEAR_MS
+    int "A sensor reads clear after this long uncovered, ms (gaps between cars)"
+    range 200 20000
+    default 2000
+    help
+        Longer than the longest gap between cars at the slowest speed you run past the crossing:
+        about the coupler gap divided by that speed. Too short and the gate rises between cars.
+
+endmenu
+
+menu "Outputs"
+
+config CROSSING_GATE_GPIO
+    int "Gate servo GPIO (-1 = none)"
+    range -1 33
+    default 25
+
+config CROSSING_GATE_UP
+    int "Gate up position (counts of 4.88 us)"
+    range 100 500
+    default 205
+
+config CROSSING_GATE_DOWN
+    int "Gate down position"
+    range 100 500
+    default 410
+
+config CROSSING_LAMP_L_GPIO
+    int "Flasher lamp L GPIO (-1 = none)"
+    range -1 33
+    default 26
+
+config CROSSING_LAMP_R_GPIO
+    int "Flasher lamp R GPIO (-1 = none)"
+    range -1 33
+    default 27
+
+config CROSSING_TIP_GPIO
+    int "Gate tip light GPIO (-1 = none)"
+    range -1 33
+    default 33
+
+config CROSSING_BELL_GPIO
+    int "Bell (active buzzer) GPIO (-1 = none)"
+    range -1 33
+    default 32
+
+endmenu
+
+menu "Timing"
+
+config CROSSING_FLASHES_PER_MIN
+    int "Flashes per minute per lamp (35-65)"
+    range 35 65
+    default 45
+
+config CROSSING_LOWER_MS
+    int "Gate travel down, ms"
+    range 1000 20000
+    default 4000
+    help
+        The gate must be down before the train reaches the road (the prototype wants 5 s before).
+        Lamps-on to down is 3 s + this, so on a small layout keep it short: see the README.
+
+config CROSSING_RAISE_MS
+    int "Gate travel up, ms (12 s or less)"
+    range 1000 12000
+    default 6000
+
+config CROSSING_RELEASE_S
+    int "Release after this long with nothing at the road, s"
+    range 10 600
+    default 60
+
+config CROSSING_BELL_QUIET_DOWN
+    bool "Stop the bell once the gate is down"
+    default n
+
+config CROSSING_FAILSAFE_S
+    int "Fail-safe: activate after this long without MQTT, s (0 = off)"
+    range 0 600
+    default 30
+
+endmenu
+
+endmenu
