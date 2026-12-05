@@ -274,7 +274,9 @@ void app_main(void) {
   sc_init(&sc, CONFIG_SERVO_NODE_MQTT_PREFIX, CONFIG_SERVO_NODE_FIRST_VPIN, outputs_count(), CONFIG_SERVO_NODE_OFF_AFTER_MS,
           CONFIG_SERVO_NODE_MIN_COUNT, CONFIG_SERVO_NODE_MAX_COUNT, out, log_line, NULL);
   inbox = xQueueCreate(48, sizeof(msg_t));   // a reconnect delivers two retained topics per turnout
-  xTaskCreate(servo_task, "servo", 4096, NULL, 5, NULL);
+  // 6 KB: the bench (5 Dec) measured 2400 bytes used at the deepest (a log line: ESP_LOGI's vfprintf
+  // plus esp_mqtt_client_enqueue), leaving 1696 of 4096. Size for the rare path, as on the station.
+  xTaskCreate(servo_task, "servo", 6144, NULL, 5, NULL);
   if (!CONFIG_SERVO_NODE_WIFI_SSID[0] || !CONFIG_SERVO_NODE_MQTT_URI[0]) {
     ESP_LOGE(TAG, "set Wi-Fi and the MQTT broker in menuconfig -> servo-node");
     return;
